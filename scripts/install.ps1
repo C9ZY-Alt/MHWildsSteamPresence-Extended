@@ -43,13 +43,15 @@ if (-not (Test-Path $dllSrc)) {
 
 $pluginsDir = Join-Path $GameDir "reframework\plugins"
 $autorunDir = Join-Path $GameDir "reframework\autorun"
+$dataDir = Join-Path $GameDir "reframework\data\MHWildsSteamPresence"
 New-Item -ItemType Directory -Force -Path $pluginsDir | Out-Null
 New-Item -ItemType Directory -Force -Path $autorunDir | Out-Null
+New-Item -ItemType Directory -Force -Path $dataDir | Out-Null
 
 Copy-Item $dllSrc (Join-Path $pluginsDir "MHWildsSteamPresence.dll") -Force
 Copy-Item (Join-Path $repoRoot "reframework\autorun\MHWildsSteamPresence.lua") (Join-Path $autorunDir "MHWildsSteamPresence.lua") -Force
 
-$iniDst = Join-Path $pluginsDir "MHWildsSteamPresence.ini"
+$iniDst = Join-Path $dataDir "MHWildsSteamPresence.ini"
 if ($ForceConfig -or -not (Test-Path $iniDst)) {
     Copy-Item (Join-Path $repoRoot "reframework\plugins\MHWildsSteamPresence.ini") $iniDst -Force
     Write-Host "[OK] Installed default INI: $iniDst"

@@ -49,9 +49,10 @@ if (-not $SkipZip) {
     if (Test-Path $stage) { Remove-Item -Recurse -Force $stage }
     New-Item -ItemType Directory -Force -Path (Join-Path $stage "reframework\plugins") | Out-Null
     New-Item -ItemType Directory -Force -Path (Join-Path $stage "reframework\autorun") | Out-Null
+    New-Item -ItemType Directory -Force -Path (Join-Path $stage "reframework\data\MHWildsSteamPresence") | Out-Null
 
     Copy-Item (Join-Path $buildDir "MHWildsSteamPresence.dll") (Join-Path $stage "reframework\plugins\")
-    Copy-Item (Join-Path $repoRoot "reframework\plugins\MHWildsSteamPresence.ini") (Join-Path $stage "reframework\plugins\")
+    Copy-Item (Join-Path $repoRoot "reframework\plugins\MHWildsSteamPresence.ini") (Join-Path $stage "reframework\data\MHWildsSteamPresence\MHWildsSteamPresence.ini")
     Copy-Item (Join-Path $repoRoot "reframework\autorun\MHWildsSteamPresence.lua") (Join-Path $stage "reframework\autorun\")
     Copy-Item (Join-Path $repoRoot "README.md") $stage
     Copy-Item (Join-Path $repoRoot "LICENSE") $stage

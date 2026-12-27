@@ -97,9 +97,11 @@ MonsterHunterWilds/
 └── reframework/
     ├── autorun/
     │   └── MHWildsSteamPresence.lua             # 状态采集 + INI 热重载 + ImGui 菜单
+    ├── data/
+    │   └── MHWildsSteamPresence/
+    │       └── MHWildsSteamPresence.ini         # 配置文件（UTF-8）
     └── plugins/
-        ├── MHWildsSteamPresence.dll             # 原生 C++ Steam IPC 插件
-        └── MHWildsSteamPresence.ini             # 配置文件（UTF-8）
+        └── MHWildsSteamPresence.dll             # 原生 C++ Steam IPC 插件
 ```
 
 3. 启动游戏即可自动生效！按 `Insert` 可在 `Script Generated UI` → `MHWilds Steam Presence` 中查看连接状态与实时预览。
@@ -118,7 +120,7 @@ MonsterHunterWilds/
 
 ## ⚙️ 配置与自定义
 
-配置文件位于 `reframework/plugins/MHWildsSteamPresence.ini`（**请保持 UTF-8 编码**），修改保存后无需重启游戏，约 1~2 秒内自动热重载。
+配置文件位于 `reframework/data/MHWildsSteamPresence/MHWildsSteamPresence.ini`（**请保持 UTF-8 编码**），修改保存后无需重启游戏，约 1~2 秒内自动热重载；也可以直接在游戏内按 `Insert` 打开 REFramework 菜单可视化自定义所有区域、怪物、武器与任务类型名称。
 
 ### 常用开关一览
 
@@ -168,9 +170,9 @@ MonsterHunterWilds/
 
 #### 自定义别名分段
 可在 INI 中按需自定义显示文案：
-- `[LocationAlias]`：自定义大集会所、锻炼区域、各大地图及大本营文案（支持中文名或阶段枚举如 `ST503`）
+- `[LocationAlias]`：自定义大集会所、锻炼区域、各大地图及大本营文案（支持中文名或阶段枚举如 `ST502`）
 - `[WeaponAlias]`：自定义 14 种武器简称
-- `[QuestTypeAlias]`：自定义任务类型简称
+- `[QuestTypeAlias]`：自定义任务类型简称（默认将活动任务映射为 `配信`，避免被 Steam 屏蔽词过滤为 `**`）
 - `[MonsterAlias]`：自定义怪物昵称（如 `锁刃龙 = 锁哥`）
 - `[QuestAlias]`：自定义特定任务显示文案
 

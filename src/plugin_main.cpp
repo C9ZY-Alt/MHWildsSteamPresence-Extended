@@ -19,7 +19,7 @@ namespace {
 using namespace mhwilds_presence;
 namespace fs = std::filesystem;
 
-constexpr const char* kPluginVersion = "1.0.0";
+constexpr const char* kPluginVersion = "1.1.1";
 constexpr const char* kDefaultGameTitle = "Monster Hunter Wilds";
 
 std::atomic<bool> g_running{false};
@@ -454,9 +454,18 @@ void WorkerLoop() {
                                 confirmed_title = cached_title;
                                 WriteLog("confirmed Steam title: '" + confirmed_title + "'");
                             }
+                        } else if (!cached_title.empty() && cached_title != desired.default_title) {
+                            // Steam accepted our custom presence, possibly normalizing fullwidth punctuation
+                            // or applying its text filter (e.g. '（1/4）' -> '(1/4)' or '**').
+                            if (!confirmed || confirmed_title != cached_title) {
+                                confirmed = true;
+                                confirmed_title = cached_title;
+                                WriteLog("confirmed Steam title (normalized by Steam): '" + confirmed_title + "'");
+                            }
                         } else {
                             confirmed_title = cached_title;
-                            const bool reverted_plain = confirmed && (cached_title == desired.default_title || cached_title != submitted_title);
+                            // Only repair when Steam actually reverted back to the plain default game name or empty
+                            const bool reverted_plain = confirmed && (cached_title == desired.default_title || cached_title.empty());
                             const bool stale_unconfirmed = !confirmed && (t - last_submit_ms) >= 6000;
                             if (reverted_plain || stale_unconfirmed) {
                                 if (steam.SetGameTitle(active_desired_title)) {
@@ -466,7 +475,7 @@ void WorkerLoop() {
                                     ++repair_count;
                                     last_submit_ms = t;
                                     confirmed = false;
-                                    WriteLog("restored title after Steam override (repair " +
+                                    WriteLog("restored title after Steam plain-name override (repair " +
                                              std::to_string(repair_count) + "): '" + active_desired_title + "'");
                                 }
                             }

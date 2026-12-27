@@ -30,8 +30,9 @@ jobs:
           $stage = "dist/stage"
           New-Item -ItemType Directory -Force -Path "$stage/reframework/plugins" | Out-Null
           New-Item -ItemType Directory -Force -Path "$stage/reframework/autorun" | Out-Null
+          New-Item -ItemType Directory -Force -Path "$stage/reframework/data/MHWildsSteamPresence" | Out-Null
           Copy-Item "build/Release/MHWildsSteamPresence.dll" "$stage/reframework/plugins/"
-          Copy-Item "reframework/plugins/MHWildsSteamPresence.ini" "$stage/reframework/plugins/"
+          Copy-Item "reframework/plugins/MHWildsSteamPresence.ini" "$stage/reframework/data/MHWildsSteamPresence/MHWildsSteamPresence.ini"
           Copy-Item "reframework/autorun/MHWildsSteamPresence.lua" "$stage/reframework/autorun/"
           Copy-Item "README.md" "$stage/"
           Copy-Item "LICENSE" "$stage/"

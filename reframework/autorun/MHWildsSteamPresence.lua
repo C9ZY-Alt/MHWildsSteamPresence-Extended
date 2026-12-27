@@ -14,11 +14,13 @@ local log = log
 local ValueType = ValueType
 
 local INI_PATHS = {
+    "MHWildsSteamPresence/MHWildsSteamPresence.ini",
     "reframework/plugins/MHWildsSteamPresence.ini",
-    "reframework/data/MHWildsSteamPresence/MHWildsSteamPresence.ini",
 }
+local CANONICAL_INI_PATH = "MHWildsSteamPresence/MHWildsSteamPresence.ini"
 local DESIRED_JSON = "MHWildsSteamPresence/desired.json"
 local STATUS_JSON = "MHWildsSteamPresence/status.json"
+local QUEST_PROBE_TXT = "MHWildsSteamPresence/quest_probe.txt"
 
 local STEAM_MAX_BYTES = 63
 local SESSION_LOBBY = 1
@@ -400,11 +402,11 @@ local function default_config()
         Enabled = true,
         PollMs = 500,
         ClearRichPresence = true,
-        InQuestFormat = "MH荒野 - {quest}（{players}/{maxPlayers}）",
+        InQuestFormat = "MH荒野 - {quest}({players}/{maxPlayers})",
         ReplaceQuestWithTarget = false,
         ShowQuestType = false,
         ShowFieldCombat = true,
-        FieldCombatFormat = "MH荒野 - 野外讨伐{targets}中（{players}/{maxPlayers}）",
+        FieldCombatFormat = "MH荒野 - 野外讨伐{targets}中({players}/{maxPlayers})",
         ShowLocation = true,
         ShowActivity = true,
         LocationFormat = "MH荒野 - {location}",
@@ -443,7 +445,7 @@ local function default_config()
             ["自由任务"] = "自由",
             ["调查任务"] = "调查",
             ["实地调查"] = "实地调查",
-            ["活动任务"] = "活动",
+            ["活动任务"] = "配信",
             ["斗技大会"] = "斗技",
             ["挑战任务"] = "挑战",
             ["支线任务"] = "支线",
@@ -604,10 +606,16 @@ local function save_config_to_ini()
     write_section("QuestAlias", "任务原名 = 自定义显示文字", cfg.QuestAlias)
 
     local content = table.concat(lines, "\r\n") .. "\r\n"
-    local f = io.open(active_ini_path, "wb")
+    local save_path = CANONICAL_INI_PATH
+    local f = io.open(save_path, "wb")
+    if not f then
+        save_path = active_ini_path
+        f = io.open(save_path, "wb")
+    end
     if f then
         f:write(content)
         f:close()
+        active_ini_path = save_path
         last_ini_raw = content
         return true
     end
@@ -772,6 +780,199 @@ local function collect_field_combat_monsters(char)
     return targets, raw_targets
 end
 
+local quest_probe_written = false
+
+local function dump_object_reflection(lines, label, obj)
+    lines[#lines + 1] = "=== " .. label .. " ==="
+    if obj == nil then
+        lines[#lines + 1] = "  (nil)"
+        return
+    end
+    lines[#lines + 1] = "  lua_type=" .. type(obj) .. " tostring=" .. tostring(obj)
+    local td = try(function() return obj:get_type_definition() end)
+    if not td then return end
+    local full_name = try(function() return td:get_full_name() end) or "?"
+    lines[#lines + 1] = "  type=" .. tostring(full_name)
+    local cur = td
+    local depth = 0
+    while cur and depth < 4 do
+        local cname = try(function() return cur:get_full_name() end) or "?"
+        lines[#lines + 1] = "  [class " .. cname .. "]"
+        for _, f in ipairs(try(function() return cur:get_fields() end) or {}) do
+            local fn = try(function() return f:get_name() end) or "?"
+            local ft = try(function() return f:get_type():get_full_name() end) or "?"
+            local fnl = fn:lower()
+            if fnl:find("title") or fnl:find("name") or fnl:find("msg") or fnl:find("guid") or fnl:find("text") or fnl:find("id") or fnl:find("quest") or fnl:find("mission") then
+                lines[#lines + 1] = "    F " .. fn .. " : " .. ft
+            end
+        end
+        for _, m in ipairs(try(function() return cur:get_methods() end) or {}) do
+            local mn = try(function() return m:get_name() end) or "?"
+            local rt = try(function() return m:get_return_type():get_full_name() end) or "?"
+            local np = try(function() return m:get_num_params() end) or -1
+            local mnl = mn:lower()
+            if mnl:find("title") or mnl:find("name") or mnl:find("msg") or mnl:find("guid") or mnl:find("text") or mnl:find("quest") or mnl:find("mission") or mnl:find("member") then
+                lines[#lines + 1] = "    M " .. mn .. "(" .. tostring(np) .. ") -> " .. rt
+            end
+        end
+        cur = try(function() return cur:get_parent_type() end)
+        depth = depth + 1
+    end
+end
+
+local function resolve_message_info_obj(obj)
+    if obj == nil then return nil, nil end
+    if type(obj) == "string" then
+        local c = clean_text(obj)
+        if is_valid_game_label(c) then return c, "string" end
+        return nil, nil
+    end
+
+    -- 1. Direct app.MessageUtil.createMessage(ace.cGUIMessageInfo)
+    if m_create_message then
+        local s = clean_text(try(function() return m_create_message:call(nil, obj) end))
+        if is_valid_game_label(s) then return s, "MessageUtil.createMessage" end
+    end
+
+    -- 2. Try any MessageUtil.createMessage overload (1-param)
+    local mu_td = sdk.find_type_definition("app.MessageUtil")
+    if mu_td then
+        for _, m in ipairs(try(function() return mu_td:get_methods() end) or {}) do
+            local mn = try(function() return m:get_name() end)
+            local np = try(function() return m:get_num_params() end)
+            if mn == "createMessage" and np == 1 then
+                local s = clean_text(try(function() return m:call(nil, obj) end))
+                if is_valid_game_label(s) then return s, "MessageUtil.createMessage(overload)" end
+            end
+        end
+    end
+
+    -- 3. Direct System.Guid resolution (in case obj itself is System.Guid)
+    local direct_guid = get_guid_text(obj)
+    if is_valid_game_label(direct_guid) then
+        return direct_guid, "direct_guid"
+    end
+
+    -- 4. Inspect common getters & fields on ace.cGUIMessageInfo / wrapper objects
+    for _, getter in ipairs({ "get_Text", "get_Message", "get_MsgText", "getMessage" }) do
+        local s = clean_text(safe_call(obj, getter))
+        if is_valid_game_label(s) then return s, "obj:" .. getter end
+    end
+    for _, getter in ipairs({ "get_MsgId", "get_MsgID", "get_Guid", "get_GUID", "get_MessageId", "get_MessageID" }) do
+        local g = safe_call(obj, getter)
+        if g ~= nil then
+            local s = get_guid_text(g)
+            if is_valid_game_label(s) then return s, "obj:" .. getter end
+        end
+    end
+    for _, fname in ipairs({ "_MsgId", "_MsgID", "MsgId", "MsgID", "_Guid", "_GUID", "Guid", "_MessageId", "<MsgId>k__BackingField", "<Guid>k__BackingField" }) do
+        local g = safe_field(obj, fname)
+        if g ~= nil then
+            local s = get_guid_text(g)
+            if is_valid_game_label(s) then return s, "obj." .. fname end
+        end
+    end
+
+    -- 5. Dynamic reflection over all System.Guid / System.String fields of obj
+    local td = try(function() return obj:get_type_definition() end)
+    if td then
+        local cur = td
+        local depth = 0
+        while cur and depth < 3 do
+            for _, f in ipairs(try(function() return cur:get_fields() end) or {}) do
+                if not try(function() return f:is_static() end) then
+                    local ftype = try(function() return f:get_type():get_full_name() end) or ""
+                    local fname = try(function() return f:get_name() end) or ""
+                    if ftype == "System.Guid" then
+                        local g = try(function() return f:get_data(obj) end)
+                        if g ~= nil then
+                            local s = get_guid_text(g)
+                            if is_valid_game_label(s) then return s, "reflect_guid." .. fname end
+                        end
+                    elseif ftype == "System.String" then
+                        local sv = try(function() return f:get_data(obj) end)
+                        local s = clean_text(sv)
+                        if is_valid_game_label(s) then return s, "reflect_str." .. fname end
+                    end
+                end
+            end
+            cur = try(function() return cur:get_parent_type() end)
+            depth = depth + 1
+        end
+    end
+
+    return nil, nil
+end
+
+local function extract_quest_title(mm, director, data)
+    local title_obj = safe_call(data, "get_TitleText")
+    if title_obj ~= nil then
+        local s, src = resolve_message_info_obj(title_obj)
+        if s then return s, src end
+    end
+
+    -- Try alternative title/name methods on cActiveQuestData
+    for _, mname in ipairs({ "get_QuestTitle", "get_Title", "get_QuestName", "get_Name", "get_TitleGuid", "get_QuestTitleGuid", "get_MissionTitle" }) do
+        local v = safe_call(data, mname)
+        if v ~= nil then
+            local s, src = resolve_message_info_obj(v)
+            if s then return s, "data:" .. mname .. "/" .. tostring(src) end
+        end
+    end
+
+    -- Try title getters on director or MissionManager
+    for _, mname in ipairs({ "get_TitleText", "get_QuestTitle", "get_Title", "getAcceptQuestTitle" }) do
+        local v = safe_call(director, mname) or safe_call(mm, mname)
+        if v ~= nil then
+            local s, src = resolve_message_info_obj(v)
+            if s then return s, "dir_mm:" .. mname .. "/" .. tostring(src) end
+        end
+    end
+
+    -- Try quest/mission ID lookup through QuestUtil / MissionUtil / QuestDef
+    local qid = safe_call(data, "get_QuestId")
+        or safe_call(data, "get_MissionId")
+        or safe_call(data, "get_MissionID")
+        or safe_call(director, "get_AcceptQuestId")
+        or safe_call(director, "get_QuestId")
+    if qid ~= nil then
+        for _, util_name in ipairs({ "app.QuestUtil", "app.MissionUtil", "app.QuestDef", "app.MissionDef", "app.MessageUtil" }) do
+            local utd = sdk.find_type_definition(util_name)
+            if utd then
+                for _, m in ipairs(try(function() return utd:get_methods() end) or {}) do
+                    if try(function() return m:is_static() end) and try(function() return m:get_num_params() end) == 1 then
+                        local mn = try(function() return m:get_name() end) or ""
+                        local mnl = mn:lower()
+                        if (mnl:find("quest") or mnl:find("mission")) and (mnl:find("title") or mnl:find("name")) then
+                            local v = try(function() return m:call(nil, qid) end)
+                            if v ~= nil then
+                                local s, src = resolve_message_info_obj(v)
+                                if s then return s, util_name .. "." .. mn .. "/" .. tostring(src) end
+                            end
+                        end
+                    end
+                end
+            end
+        end
+    end
+
+    -- One-shot reflection probe file if title is still missing so we can inspect live class layout
+    if not quest_probe_written and data ~= nil then
+        quest_probe_written = true
+        local lines = { "MHWildsSteamPresence Quest Title Probe" }
+        dump_object_reflection(lines, "cActiveQuestData (data)", data)
+        dump_object_reflection(lines, "data:get_TitleText()", title_obj)
+        dump_object_reflection(lines, "cQuestDirector", director)
+        local pf = io.open(QUEST_PROBE_TXT, "wb")
+        if pf then
+            pf:write(table.concat(lines, "\r\n") .. "\r\n")
+            pf:close()
+        end
+    end
+
+    return nil, "none"
+end
+
 local function read_active_quest()
     local mm = sdk.get_managed_singleton("app.MissionManager")
     if not mm or safe_call(mm, "get_IsActiveQuest") ~= true then
@@ -786,11 +987,7 @@ local function read_active_quest()
     local mission_type_enum = MISSION_TYPES[mission_type_id]
     local quest_type_short, quest_type_raw = map_mission_type(mission_type_enum, is_arena)
 
-    local title_obj = safe_call(data, "get_TitleText")
-    local raw_title = nil
-    if title_obj ~= nil and m_create_message then
-        raw_title = clean_text(try(function() return m_create_message:call(nil, title_obj) end))
-    end
+    local raw_title, title_source = extract_quest_title(mm, director, data)
     local aliased_title = raw_title and (non_empty(cfg.QuestAlias[raw_title]) or raw_title) or ""
 
     local targets, raw_targets = collect_quest_targets(director)
@@ -817,6 +1014,7 @@ local function read_active_quest()
         quest_type_raw = quest_type_raw,
         title = aliased_title,
         raw_title = raw_title or "",
+        title_source = title_source or "none",
         targets = targets,
         raw_targets = raw_targets,
         players = players,
@@ -1598,7 +1796,28 @@ re.on_draw_ui(function()
         end
 
         -- ====================================================================
-        -- 4. Format Templates
+        -- 4. Custom Quest Types Editor (avoid Steam censorship like '活动' -> '**')
+        -- ====================================================================
+        if imgui.tree_node(L("任务类型名称自定义 (Custom Quest Types)", "Custom Quest Types")) then
+            imgui.text_colored(
+                L("提示：Steam 会把“活动”屏蔽为“**”，建议保持为“配信”或其他词。",
+                  "Tip: Steam censors some words (e.g. '活动' -> '**'); customize short labels here."),
+                0xFFCCCCCC
+            )
+            local qt_keys = { "主线任务", "自由任务", "调查任务", "实地调查", "活动任务", "斗技大会", "挑战任务", "支线任务", "任务" }
+            for i, qk in ipairs(qt_keys) do
+                local cur_val = cfg.QuestTypeAlias[qk] or ""
+                c, v = imgui.input_text(qk .. "##QtRow_" .. tostring(i), cur_val)
+                if c then
+                    set_alias_value(cfg.QuestTypeAlias, qk, v)
+                    changed = true
+                end
+            end
+            imgui.tree_pop()
+        end
+
+        -- ====================================================================
+        -- 5. Format Templates
         -- ====================================================================
         if imgui.tree_node(L("格式模板设置 (Format Templates)", "Format Templates")) then
             c, v = imgui.input_text(L("任务中格式", "InQuestFormat"), cfg.InQuestFormat)
@@ -1614,8 +1833,8 @@ re.on_draw_ui(function()
             if c then cfg.IdleText = v; changed = true end
 
             if imgui.button(L("应用紧凑中文预设", "Compact ZH Preset")) then
-                cfg.InQuestFormat = "MH荒野 - {quest}（{players}/{maxPlayers}）"
-                cfg.FieldCombatFormat = "MH荒野 - 野外讨伐{targets}中（{players}/{maxPlayers}）"
+                cfg.InQuestFormat = "MH荒野 - {quest}({players}/{maxPlayers})"
+                cfg.FieldCombatFormat = "MH荒野 - 野外讨伐{targets}中({players}/{maxPlayers})"
                 cfg.LocationFormat = "MH荒野 - {location}"
                 changed = true
             end
@@ -1661,7 +1880,7 @@ re.on_draw_ui(function()
                 local q = last_snapshot.quest
                 imgui.text(string.format("Quest: type=%s (%s) arena=%s playing=%s",
                     tostring(q.quest_type), tostring(q.mission_type_enum), tostring(q.is_arena), tostring(q.is_playing)))
-                imgui.text("Quest Title: " .. tostring(q.raw_title))
+                imgui.text("Quest Title: " .. tostring(q.raw_title) .. " (src=" .. tostring(q.title_source) .. ")")
                 imgui.text("Targets: " .. table.concat(q.targets, ", "))
             elseif #last_snapshot.field_targets > 0 then
                 imgui.text("Field Combat Targets: " .. table.concat(last_snapshot.field_targets, ", "))
