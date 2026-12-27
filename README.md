@@ -49,14 +49,15 @@
 
 ```text
 ● 你的 Steam 昵称
-  游戏中 · MH荒野 - 狩猎锁刃龙中（4/4） · 太刀
+  游戏中 · MH荒野 - 狩猎锁刃龙中(4/4) · 太刀
 ```
 
 | 🎮 游戏内场景 | 💬 Steam 好友列表显示效果 |
 | :--- | :--- |
-| **狩猎任务（显示任务名）** | `MH荒野 - 自由·黑炎的咆哮（2/4） · 太刀` |
-| **狩猎任务（替换为目标怪物）** | `MH荒野 - 狩猎锁刃龙中（4/4） · 盾斧` |
-| **大地图野外遭遇大型怪物交战** | `MH荒野 - 野外讨伐煌雷龙中（1/4） · 弓` |
+| **自由 / 调查任务（显示任务名与类型）** | `MH荒野 - 自由·黑炎的咆哮(2/4) · 太刀` |
+| **活动任务（默认隐藏前缀，直接显示任务名）** | `MH荒野 - 苍蓝星的试炼(1/4) · 虫棍` |
+| **狩猎任务（替换为目标怪物）** | `MH荒野 - 狩猎锁刃龙中(4/4) · 盾斧` |
+| **大地图野外遭遇大型怪物交战** | `MH荒野 - 野外讨伐煌雷龙中(1/4) · 弓` |
 | **在大集会所挂机 / 聚会** | `MH荒野 - 在大集会所闲逛中... · 笛子` |
 | **在各区域大地图探索调查** | `MH荒野 - 在天堑沙原调查中 · 大剑` |
 | **锻炼区域 / 大本营 / 帐篷** | `MH荒野 - 在锻炼区域练招中... · 虫棍` |
@@ -71,11 +72,12 @@
 
 | 特性 | 说明 |
 | :--- | :--- |
-| 🎯 **完整状态追踪** | 支持任务名、任务类型（主线/自由/调查/实地调查/活动/斗技/挑战/支线）、目标怪物、实时队伍人数（`players/maxPlayers`）、主副武器、大集会所、五大地图调查与大本营、锻炼区域、帐篷、钓鱼、滚木桶、干饭、撸猪等。 |
+| 🎯 **完整状态追踪** | 支持主线/自由/调查/实地调查/配信活动/斗技/挑战/支线等全类型任务真实标题、目标怪物、实时队伍人数（`players/maxPlayers`）、主副武器、大集会所（`ST502`）、各大地图探索与大本营、锻炼区域、帐篷、钓鱼、滚木桶、干饭、撸猪等。 |
+| 🎨 **游戏内全量可视化自定义** | 按 `Insert` 打开 REFramework 菜单即可直接下拉/检索编辑**全部区域地图**、**全部大型怪物**、**全部 14 种武器**以及**各任务类型前缀**（支持留空隐藏前缀，如活动任务默认无前缀直接显示任务名），修改即实时生效并自动保存。 |
 | 🦖 **野外遭遇战识别** | 即使未接任务，在大地图探索时与大型怪物交战也能自动识别并显示正在讨伐的目标怪物。 |
 | 🧩 **零额外 Mod 依赖** | 仅需 [REFramework](https://github.com/praydog/REFramework)，无需安装 `_CatLib` 或 `reframework-d2d`。 |
-| 🎛️ **双配置方式 + 热重载** | 支持编辑 `MHWildsSteamPresence.ini` 保存后 **1~2 秒自动生效**；也可在游戏内按 `Insert` 打开 REFramework ImGui 菜单可视化调整模板、预览效果和查看实时调试信息。 |
-| 🛡️ **防覆盖自修复 & 安全保护** | 运行时通过 PE/RTTI 动态校验 `steamclient64.dll` 虚表槽位；自动修复 Steam/游戏重置为默认名称的情况；检测到正在游玩其他游戏时绝不覆盖。 |
+| 🎛️ **INI 热重载 + 实时调试** | 支持手动编辑 `MHWildsSteamPresence.ini` 保存后 **1~2 秒自动热重载**；内置 `Debug Inspector` 实时查看当前地图枚举、任务标题来源、字节占用与 Steam 上报状态。 |
+| 🛡️ **防覆盖自修复 & 安全保护** | 运行时通过 PE/RTTI 动态校验 `steamclient64.dll` 虚表槽位；自动修复 Steam/游戏重置为默认名称的情况；兼容 Steam 文本规范化与过滤；检测到正在游玩其他游戏时绝不覆盖。 |
 
 ---
 
@@ -122,12 +124,17 @@ MonsterHunterWilds/
 
 配置文件位于 `reframework/data/MHWildsSteamPresence/MHWildsSteamPresence.ini`（**请保持 UTF-8 编码**），修改保存后无需重启游戏，约 1~2 秒内自动热重载；也可以直接在游戏内按 `Insert` 打开 REFramework 菜单可视化自定义所有区域、怪物、武器与任务类型名称。
 
-### 常用开关一览
+### 常用开关与自定义方式
 
+- **游戏内可视化自定义（推荐）**：按 `Insert` → `Script Generated UI` → `MHWilds Steam Presence`，直接展开：
+  - `区域名称自定义 (Custom Locations)`：列出游戏内全部地图/大集会所/锻炼区域/帐篷，支持一键定位当前区域并自定义显示文案
+  - `怪物/龙名称自定义 (Custom Monsters)`：列出全部大型怪物，支持关键字筛选与自定义讨伐称呼
+  - `武器名称自定义 (Custom Weapons)`：列出全部 14 种武器，自定义简称或趣味名称
+  - `任务类型名称自定义 (Custom Quest Types)`：自由修改各任务类型前缀；**留空即隐藏前缀**（例如 `活动任务` 默认留空直接显示任务名，`调查任务` 显示 `调查·`，`自由任务` 显示 `自由·`）
 - 想把任务名直接替换成 **`狩猎xxx中`**：将 `ReplaceQuestWithTarget=1`
 - 想在任务名前自动加上 **`自由·` / `调查·` / `主线·`**：将 `ShowQuestType=1`
 - 想关闭武器后缀：将 `ShowWeapon=0`
-- 想自由修改前缀腾出更多中文字数：编辑 `InQuestFormat` / `LocationFormat`（例如去掉 `MH荒野 - ` 前缀）
+- 想自由修改前缀腾出更多中文字数：编辑 `InQuestFormat` / `LocationFormat`（例如将 `MH荒野 - ` 缩短为 `荒野 - ` 或直接去掉）
 
 <details>
 <summary><b>📋 展开查看全部 <code>[General]</code> 配置项</b></summary>
@@ -137,11 +144,11 @@ MonsterHunterWilds/
 | `Enabled` | `1` | `1` 启用，`0` 暂停并恢复默认游戏名 |
 | `PollMs` | `500` | 游戏状态轮询间隔（毫秒，范围 `200..10000`） |
 | `ClearRichPresence` | `1` | 同步清空游戏自带 Steam Rich Presence，防止显示冲突 |
-| `InQuestFormat` | `MH荒野 - {quest}（{players}/{maxPlayers}）` | 任务中的显示模板 |
+| `InQuestFormat` | `MH荒野 - {quest}({players}/{maxPlayers})` | 任务中的显示模板 |
 | `ReplaceQuestWithTarget` | `0` | `1` 时若存在目标怪物，将 `{quest}` 替换为 `狩猎xxx中` |
-| `ShowQuestType` | `0` | `1` 时自动在 `{quest}` 前附加 `{questType}·` |
+| `ShowQuestType` | `0` | `1` 时自动在 `{quest}` 前附加 `{questType}·`（若该类型前缀为空则不附加） |
 | `ShowFieldCombat` | `1` | 非任务野外遭遇大型怪物交战时显示讨伐目标 |
-| `FieldCombatFormat` | `MH荒野 - 野外讨伐{targets}中（{players}/{maxPlayers}）` | 野外交战显示模板 |
+| `FieldCombatFormat` | `MH荒野 - 野外讨伐{targets}中({players}/{maxPlayers})` | 野外交战显示模板 |
 | `ShowLocation` | `1` | 不在任务中时显示当前大集会所 / 地图调查 / 大本营 |
 | `ShowActivity` | `1` | 显示帐篷整备、钓鱼、滚木桶、干饭、撸猪等特殊活动 |
 | `LocationFormat` | `MH荒野 - {location}` | 非任务位置显示模板 |
@@ -172,7 +179,7 @@ MonsterHunterWilds/
 可在 INI 中按需自定义显示文案：
 - `[LocationAlias]`：自定义大集会所、锻炼区域、各大地图及大本营文案（支持中文名或阶段枚举如 `ST502`）
 - `[WeaponAlias]`：自定义 14 种武器简称
-- `[QuestTypeAlias]`：自定义任务类型简称（默认将活动任务映射为 `配信`，避免被 Steam 屏蔽词过滤为 `**`）
+- `[QuestTypeAlias]`：自定义任务类型简称（留空则隐藏该类型前缀；默认将活动任务留空直接显示任务名，调查/自由任务保留 `调查·` / `自由·` 前缀）
 - `[MonsterAlias]`：自定义怪物昵称（如 `锁刃龙 = 锁哥`）
 - `[QuestAlias]`：自定义特定任务显示文案
 

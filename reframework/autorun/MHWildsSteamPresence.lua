@@ -445,7 +445,7 @@ local function default_config()
             ["自由任务"] = "自由",
             ["调查任务"] = "调查",
             ["实地调查"] = "实地调查",
-            ["活动任务"] = "配信",
+            ["活动任务"] = "",
             ["斗技大会"] = "斗技",
             ["挑战任务"] = "挑战",
             ["支线任务"] = "支线",
@@ -517,7 +517,7 @@ local function parse_ini_content(raw)
                             next_cfg.LocationAlias[k] = v
                         elseif section == "WeaponAlias" and v ~= "" then
                             next_cfg.WeaponAlias[k] = v
-                        elseif section == "QuestTypeAlias" and v ~= "" then
+                        elseif section == "QuestTypeAlias" then
                             next_cfg.QuestTypeAlias[k] = v
                         elseif section == "MonsterAlias" and v ~= "" then
                             next_cfg.MonsterAlias[k] = v
@@ -557,10 +557,10 @@ local function load_ini_if_changed(force)
     return false
 end
 
-local function sorted_keys(tbl)
+local function sorted_keys(tbl, allow_empty)
     local keys = {}
     for k, v in pairs(tbl) do
-        if type(k) == "string" and non_empty(v) then
+        if type(k) == "string" and (allow_empty or non_empty(v)) then
             keys[#keys + 1] = k
         end
     end
@@ -588,22 +588,27 @@ local function save_config_to_ini()
     lines[#lines + 1] = "ShowWeapon=" .. (cfg.ShowWeapon and "1" or "0")
     lines[#lines + 1] = "IdleText=" .. tostring(cfg.IdleText)
 
-    local function write_section(title, comment, tbl)
+    local function write_section(title, comment, tbl, allow_empty)
         lines[#lines + 1] = ""
         lines[#lines + 1] = "[" .. title .. "]"
         if comment then
             lines[#lines + 1] = "; " .. comment
         end
-        for _, k in ipairs(sorted_keys(tbl)) do
-            lines[#lines + 1] = k .. " = " .. trim(tbl[k])
+        for _, k in ipairs(sorted_keys(tbl, allow_empty)) do
+            local val = trim(tbl[k])
+            if val == "" then
+                lines[#lines + 1] = k .. " ="
+            else
+                lines[#lines + 1] = k .. " = " .. val
+            end
         end
     end
 
-    write_section("LocationAlias", "区域原名/枚举 = 自定义显示文字", cfg.LocationAlias)
-    write_section("WeaponAlias", "武器原名 = 自定义显示文字", cfg.WeaponAlias)
-    write_section("QuestTypeAlias", "任务类型 = 自定义短名", cfg.QuestTypeAlias)
-    write_section("MonsterAlias", "怪物原名 = 自定义显示文字（例如：锁刃龙 = 锁哥）", cfg.MonsterAlias)
-    write_section("QuestAlias", "任务原名 = 自定义显示文字", cfg.QuestAlias)
+    write_section("LocationAlias", "区域原名/枚举 = 自定义显示文字", cfg.LocationAlias, false)
+    write_section("WeaponAlias", "武器原名 = 自定义显示文字", cfg.WeaponAlias, false)
+    write_section("QuestTypeAlias", "任务类型 = 自定义短名（留空则不显示该类型前缀）", cfg.QuestTypeAlias, true)
+    write_section("MonsterAlias", "怪物原名 = 自定义显示文字（例如：锁刃龙 = 锁哥）", cfg.MonsterAlias, false)
+    write_section("QuestAlias", "任务原名 = 自定义显示文字", cfg.QuestAlias, false)
 
     local content = table.concat(lines, "\r\n") .. "\r\n"
     local save_path = CANONICAL_INI_PATH
@@ -702,7 +707,14 @@ local function map_mission_type(type_enum_name, is_arena)
             raw_label = "自由任务"
         end
     end
-    return non_empty(cfg.QuestTypeAlias[raw_label]) or raw_label, raw_label
+    local alias = cfg.QuestTypeAlias[raw_label]
+    if alias ~= nil then
+        return trim(alias), raw_label
+    end
+    if raw_label == "活动任务" then
+        return "", raw_label
+    end
+    return raw_label, raw_label
 end
 
 local function resolve_monster_name_from_ctx(ctx)
@@ -782,7 +794,19 @@ end
 
 local quest_probe_written = false
 
-local function dump_object_reflection(lines, label, obj)
+local function format_method_sig(m)
+    local mn = try(function() return m:get_name() end) or "?"
+    local rt = try(function() return m:get_return_type():get_full_name() end) or "?"
+    local ptypes = try(function() return m:get_param_types() end) or {}
+    local pnames = {}
+    for _, pt in ipairs(ptypes) do
+        pnames[#pnames + 1] = try(function() return pt:get_full_name() end) or "?"
+    end
+    local st = try(function() return m:is_static() end) and "static " or ""
+    return st .. mn .. "(" .. table.concat(pnames, ", ") .. ") -> " .. rt
+end
+
+local function dump_object_reflection(lines, label, obj, dump_all_fields)
     lines[#lines + 1] = "=== " .. label .. " ==="
     if obj == nil then
         lines[#lines + 1] = "  (nil)"
@@ -797,22 +821,36 @@ local function dump_object_reflection(lines, label, obj)
     local depth = 0
     while cur and depth < 4 do
         local cname = try(function() return cur:get_full_name() end) or "?"
+        if cname == "System.Object" then break end
         lines[#lines + 1] = "  [class " .. cname .. "]"
         for _, f in ipairs(try(function() return cur:get_fields() end) or {}) do
             local fn = try(function() return f:get_name() end) or "?"
             local ft = try(function() return f:get_type():get_full_name() end) or "?"
             local fnl = fn:lower()
-            if fnl:find("title") or fnl:find("name") or fnl:find("msg") or fnl:find("guid") or fnl:find("text") or fnl:find("id") or fnl:find("quest") or fnl:find("mission") then
-                lines[#lines + 1] = "    F " .. fn .. " : " .. ft
+            if dump_all_fields or fnl:find("title") or fnl:find("name") or fnl:find("msg") or fnl:find("guid") or fnl:find("text") or fnl:find("id") or fnl:find("quest") or fnl:find("mission") or fnl:find("event") or fnl:find("stream") or fnl:find("str") or fnl:find("param") then
+                local val_note = ""
+                if not try(function() return f:is_static() end) then
+                    local fv = try(function() return f:get_data(obj) end)
+                    if fv == nil then
+                        val_note = " = nil"
+                    elseif type(fv) == "string" or type(fv) == "number" or type(fv) == "boolean" then
+                        val_note = " = " .. tostring(fv)
+                    elseif ft == "System.Guid" then
+                        local gstr = safe_call(fv, "ToString") or tostring(fv)
+                        local mtxt = get_guid_text(fv)
+                        val_note = " = Guid(" .. tostring(gstr) .. ") msg=" .. tostring(mtxt)
+                    else
+                        val_note = " = " .. tostring(fv)
+                    end
+                end
+                lines[#lines + 1] = "    F " .. fn .. " : " .. ft .. val_note
             end
         end
         for _, m in ipairs(try(function() return cur:get_methods() end) or {}) do
             local mn = try(function() return m:get_name() end) or "?"
-            local rt = try(function() return m:get_return_type():get_full_name() end) or "?"
-            local np = try(function() return m:get_num_params() end) or -1
             local mnl = mn:lower()
-            if mnl:find("title") or mnl:find("name") or mnl:find("msg") or mnl:find("guid") or mnl:find("text") or mnl:find("quest") or mnl:find("mission") or mnl:find("member") then
-                lines[#lines + 1] = "    M " .. mn .. "(" .. tostring(np) .. ") -> " .. rt
+            if dump_all_fields or mnl:find("title") or mnl:find("name") or mnl:find("msg") or mnl:find("guid") or mnl:find("text") or mnl:find("quest") or mnl:find("mission") or mnl:find("event") or mnl:find("stream") then
+                lines[#lines + 1] = "    M " .. format_method_sig(m)
             end
         end
         cur = try(function() return cur:get_parent_type() end)
@@ -820,79 +858,128 @@ local function dump_object_reflection(lines, label, obj)
     end
 end
 
-local function resolve_message_info_obj(obj)
+local function dump_type_methods(lines, type_name, pattern_fn)
+    lines[#lines + 1] = "=== Type Methods: " .. type_name .. " ==="
+    local td = sdk.find_type_definition(type_name)
+    if not td then
+        lines[#lines + 1] = "  (type not found)"
+        return
+    end
+    for _, m in ipairs(try(function() return td:get_methods() end) or {}) do
+        local mn = try(function() return m:get_name() end) or ""
+        if not pattern_fn or pattern_fn(mn:lower()) then
+            lines[#lines + 1] = "  " .. format_method_sig(m)
+        end
+    end
+end
+
+local function resolve_message_info_obj(obj, depth_guard)
     if obj == nil then return nil, nil end
+    depth_guard = depth_guard or 0
+    if depth_guard > 2 then return nil, nil end
+
     if type(obj) == "string" then
         local c = clean_text(obj)
         if is_valid_game_label(c) then return c, "string" end
         return nil, nil
     end
 
-    -- 1. Direct app.MessageUtil.createMessage(ace.cGUIMessageInfo)
-    if m_create_message then
+    local obj_type = try(function() return obj:get_type_definition():get_full_name() end) or ""
+
+    -- 1. If obj is System.Guid, resolve via via.gui.message.get(System.Guid)
+    if obj_type == "System.Guid" then
+        local direct_guid = get_guid_text(obj)
+        if is_valid_game_label(direct_guid) then
+            return direct_guid, "direct_guid"
+        end
+        return nil, nil
+    end
+
+    -- 2. Direct app.MessageUtil.createMessage(ace.cGUIMessageInfo)
+    if obj_type == "ace.cGUIMessageInfo" and m_create_message then
         local s = clean_text(try(function() return m_create_message:call(nil, obj) end))
         if is_valid_game_label(s) then return s, "MessageUtil.createMessage" end
     end
 
-    -- 2. Try any MessageUtil.createMessage overload (1-param)
-    local mu_td = sdk.find_type_definition("app.MessageUtil")
-    if mu_td then
-        for _, m in ipairs(try(function() return mu_td:get_methods() end) or {}) do
-            local mn = try(function() return m:get_name() end)
-            local np = try(function() return m:get_num_params() end)
-            if mn == "createMessage" and np == 1 then
-                local s = clean_text(try(function() return m:call(nil, obj) end))
-                if is_valid_game_label(s) then return s, "MessageUtil.createMessage(overload)" end
+    -- 3. Type-checked static methods on app.MessageUtil / ace.GUIMessageUtil taking obj_type
+    if obj_type ~= "" then
+        for _, uname in ipairs({ "app.MessageUtil", "ace.GUIMessageUtil" }) do
+            local utd = sdk.find_type_definition(uname)
+            if utd then
+                for _, m in ipairs(try(function() return utd:get_methods() end) or {}) do
+                    if try(function() return m:is_static() end) then
+                        local mn = try(function() return m:get_name() end) or ""
+                        local mnl = mn:lower()
+                        if mnl:find("message") or mnl:find("text") then
+                            local ptypes = try(function() return m:get_param_types() end) or {}
+                            local p0 = ptypes[1] and try(function() return ptypes[1]:get_full_name() end) or ""
+                            if p0 == obj_type then
+                                if #ptypes == 1 then
+                                    local r = try(function() return m:call(nil, obj) end)
+                                    local s = clean_text(r)
+                                    if is_valid_game_label(s) then return s, uname .. "." .. mn end
+                                elseif #ptypes == 2 then
+                                    local p1 = ptypes[2] and try(function() return ptypes[2]:get_full_name() end) or ""
+                                    if p1 == "System.Boolean" then
+                                        for _, bv in ipairs({ false, true }) do
+                                            local r = try(function() return m:call(nil, obj, bv) end)
+                                            local s = clean_text(r)
+                                            if is_valid_game_label(s) then return s, uname .. "." .. mn .. "(bool)" end
+                                        end
+                                    end
+                                end
+                            end
+                        end
+                    end
+                end
             end
         end
     end
 
-    -- 3. Direct System.Guid resolution (in case obj itself is System.Guid)
-    local direct_guid = get_guid_text(obj)
-    if is_valid_game_label(direct_guid) then
-        return direct_guid, "direct_guid"
-    end
-
     -- 4. Inspect common getters & fields on ace.cGUIMessageInfo / wrapper objects
-    for _, getter in ipairs({ "get_Text", "get_Message", "get_MsgText", "getMessage" }) do
-        local s = clean_text(safe_call(obj, getter))
-        if is_valid_game_label(s) then return s, "obj:" .. getter end
+    for _, getter in ipairs({ "get_Text", "get_Message", "get_MsgText", "getMessage", "get_DirectText", "get_FreeText", "get_RawText", "get_Title", "get_Name" }) do
+        local r = safe_call(obj, getter)
+        if type(r) == "string" then
+            local s = clean_text(r)
+            if is_valid_game_label(s) then return s, "obj:" .. getter end
+        end
     end
-    for _, getter in ipairs({ "get_MsgId", "get_MsgID", "get_Guid", "get_GUID", "get_MessageId", "get_MessageID" }) do
+    for _, getter in ipairs({ "get_MsgID", "get_MsgId", "get_Guid", "get_GUID", "get_MessageId", "get_MessageID" }) do
         local g = safe_call(obj, getter)
         if g ~= nil then
             local s = get_guid_text(g)
             if is_valid_game_label(s) then return s, "obj:" .. getter end
         end
     end
-    for _, fname in ipairs({ "_MsgId", "_MsgID", "MsgId", "MsgID", "_Guid", "_GUID", "Guid", "_MessageId", "<MsgId>k__BackingField", "<Guid>k__BackingField" }) do
-        local g = safe_field(obj, fname)
-        if g ~= nil then
-            local s = get_guid_text(g)
-            if is_valid_game_label(s) then return s, "obj." .. fname end
-        end
-    end
 
-    -- 5. Dynamic reflection over all System.Guid / System.String fields of obj
+    -- 5. Dynamic reflection over all System.String / System.Guid / ace.cGUIMessageInfo fields of obj
     local td = try(function() return obj:get_type_definition() end)
     if td then
         local cur = td
         local depth = 0
         while cur and depth < 3 do
+            local cname = try(function() return cur:get_full_name() end) or ""
+            if cname == "System.Object" then break end
             for _, f in ipairs(try(function() return cur:get_fields() end) or {}) do
                 if not try(function() return f:is_static() end) then
                     local ftype = try(function() return f:get_type():get_full_name() end) or ""
                     local fname = try(function() return f:get_name() end) or ""
-                    if ftype == "System.Guid" then
+                    if ftype == "System.String" then
+                        local sv = try(function() return f:get_data(obj) end)
+                        local s = clean_text(sv)
+                        if is_valid_game_label(s) then return s, "reflect_str." .. fname end
+                    elseif ftype == "System.Guid" then
                         local g = try(function() return f:get_data(obj) end)
                         if g ~= nil then
                             local s = get_guid_text(g)
                             if is_valid_game_label(s) then return s, "reflect_guid." .. fname end
                         end
-                    elseif ftype == "System.String" then
-                        local sv = try(function() return f:get_data(obj) end)
-                        local s = clean_text(sv)
-                        if is_valid_game_label(s) then return s, "reflect_str." .. fname end
+                    elseif ftype == "ace.cGUIMessageInfo" and depth_guard < 1 then
+                        local sub = try(function() return f:get_data(obj) end)
+                        if sub ~= nil and sub ~= obj then
+                            local s, src = resolve_message_info_obj(sub, depth_guard + 1)
+                            if s then return s, "reflect_msg." .. fname .. "/" .. tostring(src) end
+                        end
                     end
                 end
             end
@@ -906,63 +993,143 @@ end
 
 local function extract_quest_title(mm, director, data)
     local title_obj = safe_call(data, "get_TitleText")
+    local quest_data = safe_call(data, "get_QuestData")
+    local keep_data = safe_call(data, "get_KeepQuestData")
+    local mission_id = safe_call(data, "get_MissionId")
+    local mission_type = safe_call(data, "get_MissionType")
+
+    local probe_notes = {}
+
+    -- Typed argument table for 100% type-safe static method invocation (no SEH crashes!)
+    local typed_args = {}
+    local function register_arg(obj, explicit_type)
+        if obj == nil then return end
+        if explicit_type then
+            typed_args[explicit_type] = obj
+            return
+        end
+        local tn = try(function() return obj:get_type_definition():get_full_name() end)
+        if tn and tn ~= "" then
+            typed_args[tn] = obj
+        end
+    end
+    register_arg(data)
+    register_arg(quest_data)
+    register_arg(keep_data)
+    register_arg(title_obj)
+    register_arg(director)
+    register_arg(mm)
+    if mission_id ~= nil then
+        typed_args["app.MissionIDList.ID"] = mission_id
+    end
+    if mission_type ~= nil then
+        typed_args["app.MissionTypeList.TYPE"] = mission_type
+    end
+
+    local function invoke_typed_static(util_name, m)
+        local mn = try(function() return m:get_name() end) or ""
+        local ptypes = try(function() return m:get_param_types() end) or {}
+        if #ptypes == 0 then return nil, nil end
+
+        local args = {}
+        local optional_bool_idx = nil
+        for i, pt in ipairs(ptypes) do
+            local tn = try(function() return pt:get_full_name() end) or ""
+            if typed_args[tn] ~= nil then
+                args[i] = typed_args[tn]
+            elseif tn == "System.Boolean" and i > 1 and optional_bool_idx == nil then
+                optional_bool_idx = i
+                args[i] = false
+            else
+                return nil, nil
+            end
+        end
+
+        local function try_call_once(call_args, tag)
+            local r = try(function() return m:call(nil, table.unpack(call_args)) end)
+            probe_notes[#probe_notes + 1] = "  tried " .. util_name .. "." .. mn .. tag .. " -> " .. type(r) .. ":" .. tostring(r)
+            if r ~= nil then
+                local s, src = resolve_message_info_obj(r)
+                if s then return s, util_name .. "." .. mn .. tag .. "/" .. tostring(src) end
+            end
+            return nil, nil
+        end
+
+        local s, src = try_call_once(args, "")
+        if s then return s, src end
+        if optional_bool_idx ~= nil then
+            args[optional_bool_idx] = true
+            s, src = try_call_once(args, "(true)")
+            if s then return s, src end
+        end
+        return nil, nil
+    end
+
+    -- 1. Try direct ace.cGUIMessageInfo resolution on data:get_TitleText()
     if title_obj ~= nil then
         local s, src = resolve_message_info_obj(title_obj)
         if s then return s, src end
     end
 
-    -- Try alternative title/name methods on cActiveQuestData
-    for _, mname in ipairs({ "get_QuestTitle", "get_Title", "get_QuestName", "get_Name", "get_TitleGuid", "get_QuestTitleGuid", "get_MissionTitle" }) do
-        local v = safe_call(data, mname)
-        if v ~= nil then
-            local s, src = resolve_message_info_obj(v)
-            if s then return s, "data:" .. mname .. "/" .. tostring(src) end
-        end
-    end
-
-    -- Try title getters on director or MissionManager
-    for _, mname in ipairs({ "get_TitleText", "get_QuestTitle", "get_Title", "getAcceptQuestTitle" }) do
-        local v = safe_call(director, mname) or safe_call(mm, mname)
-        if v ~= nil then
-            local s, src = resolve_message_info_obj(v)
-            if s then return s, "dir_mm:" .. mname .. "/" .. tostring(src) end
-        end
-    end
-
-    -- Try quest/mission ID lookup through QuestUtil / MissionUtil / QuestDef
-    local qid = safe_call(data, "get_QuestId")
-        or safe_call(data, "get_MissionId")
-        or safe_call(data, "get_MissionID")
-        or safe_call(director, "get_AcceptQuestId")
-        or safe_call(director, "get_QuestId")
-    if qid ~= nil then
-        for _, util_name in ipairs({ "app.QuestUtil", "app.MissionUtil", "app.QuestDef", "app.MissionDef", "app.MessageUtil" }) do
-            local utd = sdk.find_type_definition(util_name)
-            if utd then
-                for _, m in ipairs(try(function() return utd:get_methods() end) or {}) do
-                    if try(function() return m:is_static() end) and try(function() return m:get_num_params() end) == 1 then
-                        local mn = try(function() return m:get_name() end) or ""
-                        local mnl = mn:lower()
-                        if (mnl:find("quest") or mnl:find("mission")) and (mnl:find("title") or mnl:find("name")) then
-                            local v = try(function() return m:call(nil, qid) end)
-                            if v ~= nil then
-                                local s, src = resolve_message_info_obj(v)
-                                if s then return s, util_name .. "." .. mn .. "/" .. tostring(src) end
-                            end
-                        end
+    -- 2. Priority: type-safe static methods on app.MessageUtil (especially createQuestTitleMessage!)
+    for _, util_name in ipairs({ "app.MessageUtil", "app.QuestUtil", "app.MissionUtil", "app.QuestDef", "app.MissionDef", "app.GUIUtilApp" }) do
+        local utd = sdk.find_type_definition(util_name)
+        if utd then
+            local methods = try(function() return utd:get_methods() end) or {}
+            -- First pass: methods explicitly containing "questtitle" or "missiontitle"
+            for _, m in ipairs(methods) do
+                if try(function() return m:is_static() end) then
+                    local mnl = (try(function() return m:get_name() end) or ""):lower()
+                    if mnl:find("questtitle") or mnl:find("missiontitle") or (mnl:find("quest") and mnl:find("title")) or (mnl:find("mission") and mnl:find("title")) then
+                        local s, src = invoke_typed_static(util_name, m)
+                        if s then return s, src end
+                    end
+                end
+            end
+            -- Second pass: quest/mission name methods
+            for _, m in ipairs(methods) do
+                if try(function() return m:is_static() end) then
+                    local mnl = (try(function() return m:get_name() end) or ""):lower()
+                    if (mnl:find("quest") or mnl:find("mission")) and (mnl:find("name") or mnl:find("text")) and not mnl:find("detail") and not mnl:find("client") and not mnl:find("condition") then
+                        local s, src = invoke_typed_static(util_name, m)
+                        if s then return s, src end
                     end
                 end
             end
         end
     end
 
-    -- One-shot reflection probe file if title is still missing so we can inspect live class layout
+    -- 3. Try getters & reflection on data:get_QuestData() and data:get_KeepQuestData()
+    for label, sub_obj in pairs({ QuestData = quest_data, KeepQuestData = keep_data }) do
+        if sub_obj ~= nil then
+            for _, mname in ipairs({ "get_Title", "get_TitleText", "get_QuestTitle", "get_QuestName", "get_Name", "get_TitleMsgId", "get_TitleMsgID", "get_TitleGuid" }) do
+                local v = safe_call(sub_obj, mname)
+                if v ~= nil then
+                    local s, src = resolve_message_info_obj(v)
+                    if s then return s, label .. ":" .. mname .. "/" .. tostring(src) end
+                end
+            end
+            local s, src = resolve_message_info_obj(sub_obj)
+            if s then return s, label .. "/" .. tostring(src) end
+        end
+    end
+
+    -- 4. One-shot detailed reflection probe file if title is STILL missing
     if not quest_probe_written and data ~= nil then
         quest_probe_written = true
-        local lines = { "MHWildsSteamPresence Quest Title Probe" }
-        dump_object_reflection(lines, "cActiveQuestData (data)", data)
-        dump_object_reflection(lines, "data:get_TitleText()", title_obj)
-        dump_object_reflection(lines, "cQuestDirector", director)
+        local lines = {
+            "MHWildsSteamPresence Quest Title Probe v2",
+            "MissionId=" .. tostring(mission_id) .. " MissionType=" .. tostring(mission_type) .. " (" .. tostring(MISSION_TYPES[mission_type]) .. ")",
+            "=== Attempted Typed Calls ===",
+        }
+        for _, n in ipairs(probe_notes) do lines[#lines + 1] = n end
+        dump_object_reflection(lines, "data:get_TitleText() [ALL]", title_obj, true)
+        dump_object_reflection(lines, "data:get_QuestData() [ALL]", quest_data, true)
+        dump_object_reflection(lines, "data:get_KeepQuestData() [ALL]", keep_data, true)
+        dump_type_methods(lines, "app.MessageUtil", function(s) return s:find("quest") or s:find("mission") or s:find("title") or s:find("message") end)
+        dump_type_methods(lines, "app.QuestUtil", function(s) return s:find("title") or s:find("name") or s:find("text") or s:find("event") or s:find("stream") end)
+        dump_type_methods(lines, "app.MissionUtil", function(s) return s:find("title") or s:find("name") or s:find("text") or s:find("event") or s:find("stream") end)
+        dump_object_reflection(lines, "app.MissionManager", mm, false)
         local pf = io.open(QUEST_PROBE_TXT, "wb")
         if pf then
             pf:write(table.concat(lines, "\r\n") .. "\r\n")
@@ -1273,8 +1440,10 @@ local function build_presence_snapshot()
             quest_display = q.title
         elseif hunt_str ~= "" then
             quest_display = hunt_str
-        else
+        elseif q.quest_type ~= "" then
             quest_display = q.quest_type_raw
+        else
+            quest_display = "任务中"
         end
 
         if cfg.ShowQuestType and not cfg.InQuestFormat:find("{questType}", 1, true) and q.quest_type ~= "" then
@@ -1796,20 +1965,21 @@ re.on_draw_ui(function()
         end
 
         -- ====================================================================
-        -- 4. Custom Quest Types Editor (avoid Steam censorship like '活动' -> '**')
+        -- 4. Custom Quest Types Editor (leave blank to hide prefix for a type)
         -- ====================================================================
         if imgui.tree_node(L("任务类型名称自定义 (Custom Quest Types)", "Custom Quest Types")) then
             imgui.text_colored(
-                L("提示：Steam 会把“活动”屏蔽为“**”，建议保持为“配信”或其他词。",
-                  "Tip: Steam censors some words (e.g. '活动' -> '**'); customize short labels here."),
+                L("提示：留空表示不显示该任务类型前缀（如活动任务默认留空，直接显示任务名）。",
+                  "Tip: Leave blank to hide prefix for a quest type (Event Quest is blank by default)."),
                 0xFFCCCCCC
             )
             local qt_keys = { "主线任务", "自由任务", "调查任务", "实地调查", "活动任务", "斗技大会", "挑战任务", "支线任务", "任务" }
             for i, qk in ipairs(qt_keys) do
                 local cur_val = cfg.QuestTypeAlias[qk] or ""
-                c, v = imgui.input_text(qk .. "##QtRow_" .. tostring(i), cur_val)
+                local label_suffix = (cur_val == "") and L(" (已隐藏前缀)", " (Hidden)") or ""
+                c, v = imgui.input_text(qk .. label_suffix .. "##QtRow_" .. tostring(i), cur_val)
                 if c then
-                    set_alias_value(cfg.QuestTypeAlias, qk, v)
+                    cfg.QuestTypeAlias[qk] = trim(v)
                     changed = true
                 end
             end
