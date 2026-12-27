@@ -7,18 +7,18 @@
 
 <p>
   <a href="https://github.com/Emptysky281/MHWildsSteamPresence/actions/workflows/build.yml">
-    <img src="https://img.shields.io/github/actions/workflow/status/Emptysky281/MHWildsSteamPresence/build.yml?branch=main&style=flat-square&logo=githubactions&label=Build" alt="Build Status">
+    <img src="https://github.com/Emptysky281/MHWildsSteamPresence/actions/workflows/build.yml/badge.svg?branch=main" alt="Build Status">
   </a>
   <a href="https://github.com/Emptysky281/MHWildsSteamPresence/releases/latest">
-    <img src="https://img.shields.io/github/v/release/Emptysky281/MHWildsSteamPresence?style=flat-square&logo=github&label=Release&color=blue" alt="Latest Release">
+    <img src="https://flat.badgen.net/github/release/Emptysky281/MHWildsSteamPresence?label=Release&color=blue" alt="Latest Release">
   </a>
   <a href="https://github.com/Emptysky281/MHWildsSteamPresence/releases">
-    <img src="https://img.shields.io/github/downloads/Emptysky281/MHWildsSteamPresence/total?style=flat-square&label=Downloads&color=brightgreen" alt="Downloads">
+    <img src="https://flat.badgen.net/github/assets-dl/Emptysky281/MHWildsSteamPresence?label=Downloads&color=green" alt="Downloads">
   </a>
-  <img src="https://img.shields.io/badge/Game-MH%20Wilds%20(2246340)-orange?style=flat-square&logo=steam" alt="Monster Hunter Wilds">
-  <img src="https://img.shields.io/badge/Platform-Windows%20x64-0078D6?style=flat-square&logo=windows" alt="Windows x64">
+  <img src="https://flat.badgen.net/static/Game/MH%20Wilds%20(2246340)/orange" alt="Monster Hunter Wilds">
+  <img src="https://flat.badgen.net/static/Platform/Windows%20x64/0078D6" alt="Windows x64">
   <a href="LICENSE">
-    <img src="https://img.shields.io/badge/License-MIT-green?style=flat-square" alt="MIT License">
+    <img src="https://flat.badgen.net/static/License/MIT/green" alt="MIT License">
   </a>
 </p>
 
