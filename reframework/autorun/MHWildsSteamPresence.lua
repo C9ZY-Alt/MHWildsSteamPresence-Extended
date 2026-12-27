@@ -1,8 +1,10 @@
 -- MHWildsSteamPresence.lua
 -- Monster Hunter Wilds Steam Custom Presence (REFramework Script)
 -- Standalone: requires only REFramework + reframework/plugins/MHWildsSteamPresence.dll
--- Reads live MHWilds game state (quests, targets, party size, weapon, Grand Hub, locales, field combat)
--- and communicates with MHWildsSteamPresence.dll to update Steam friends status.
+-- Features:
+--   * Live quest, target monster, party size, weapon, Grand Hub, locale, and open-world combat tracking
+--   * Hot-reloading INI config + in-game REFramework ImGui settings
+--   * Built-in interactive custom name editors for ALL Regions/Stages, ALL Large Monsters, and ALL 14 Weapons
 
 local re = re
 local sdk = sdk
@@ -149,6 +151,28 @@ local function trim(s)
     return (s:gsub("^%s+", ""):gsub("%s+$", ""))
 end
 
+local function non_empty(s)
+    if type(s) ~= "string" then return nil end
+    local t = trim(s)
+    if t == "" then return nil end
+    return t
+end
+
+local function is_valid_game_label(name)
+    if type(name) ~= "string" then return false end
+    local t = trim(name)
+    if t == "" then return false end
+    if t == "－－－－－－" or t == "------" or t == "NONE" or t == "INVALID" then return false end
+    local lower = t:lower()
+    if lower:find("rejected", 1, true) or lower:find("dummy", 1, true) or lower:find("debug", 1, true) then
+        return false
+    end
+    if t:find("未设定", 1, true) or t:find("未使用", 1, true) or t:find("ダミー", 1, true) then
+        return false
+    end
+    return true
+end
+
 local function truncate_utf8_bytes(s, max_bytes)
     if type(s) ~= "string" then return "" end
     if #s <= max_bytes then return s end
@@ -167,6 +191,7 @@ local m_msg_get = find_method("via.gui.message", "get(System.Guid)")
 local m_weapon_name = find_method("app.WeaponUtil", "getWeaponTypeName(app.WeaponDef.TYPE)")
 local m_hunter_rank = find_method("app.BasicParamUtil", "getHunterRank()")
 local m_enemy_name = find_method("app.EnemyDef", "EnemyName(app.EnemyDef.ID)")
+local m_enemy_is_boss = find_method("app.EnemyDef", "isBossID(app.EnemyDef.ID)")
 local m_enemy_of_key = find_method("app.TargetAccessKeyUtil", "getEnemyCharacter(app.TARGET_ACCESS_KEY, System.Boolean)")
 local m_quest_boss_list = find_method("app.QuestUtil", "getActiveQuestTargetBossList()")
 local m_create_message = find_method("app.MessageUtil", "createMessage(ace.cGUIMessageInfo)")
@@ -175,6 +200,7 @@ local t_guid = sdk.find_type_definition("System.Guid")
 
 local MISSION_TYPES = build_enum_map("app.MissionTypeList.TYPE")
 local STAGE_TYPES = build_enum_map("app.FieldDef.STAGE")
+local ENEMY_ID_TYPES = build_enum_map("app.EnemyDef.ID")
 local AREA_TYPES = build_enum_map("app.mcHunterLifeArea.AREA_TYPE")
 local FACILITY_TYPES = build_enum_map("app.FacilityMenu.TYPE")
 local CAMP_MENU_ID = find_enum_value("app.GUIID.ID", "UI090001")
@@ -233,7 +259,140 @@ local function get_localized_stage_name(stage_id)
 end
 
 -- ============================================================================
--- Configuration & INI Parser / Hot-Reload
+-- Dynamic Game Catalogs (All Regions/Stages, All Large Monsters, All Weapons)
+-- ============================================================================
+
+local stage_catalog = {}
+local stage_catalog_seen = {}
+local stage_catalog_built = false
+
+local monster_catalog = {}
+local monster_catalog_seen = {}
+local monster_catalog_built = false
+
+local weapon_catalog = {}
+local weapon_catalog_built = false
+
+local function ensure_stage_in_catalog(key, enum_name, stage_id)
+    if not is_valid_game_label(key) then return end
+    if stage_catalog_seen[key] then return end
+    stage_catalog_seen[key] = true
+    local suffix = (enum_name and enum_name ~= "") and (" (" .. enum_name .. ")") or ""
+    stage_catalog[#stage_catalog + 1] = {
+        key = key,
+        enum_name = enum_name or "",
+        stage_id = stage_id or -1,
+        base_label = key .. suffix,
+    }
+end
+
+local function build_stage_catalog(force)
+    if stage_catalog_built and not force then return end
+    stage_catalog = {}
+    stage_catalog_seen = {}
+
+    -- Always include common special hubs / virtual locations first
+    ensure_stage_in_catalog("大集会所", "ST502", 502)
+    ensure_stage_in_catalog("锻炼区域", "Training", -1)
+    ensure_stage_in_catalog("帐篷", "Tent", -1)
+    ensure_stage_in_catalog("大本营", "BaseCamp", -1)
+
+    -- Enumerate all stages from app.FieldDef.STAGE sorted by numeric ID
+    local ids = {}
+    for id, ename in pairs(STAGE_TYPES) do
+        if type(id) == "number" and id >= 0 and ename ~= "INVALID" and ename ~= "MAX" and ename ~= "NONE" then
+            ids[#ids + 1] = id
+        end
+    end
+    table.sort(ids)
+
+    for _, id in ipairs(ids) do
+        local ename = STAGE_TYPES[id]
+        local sname = get_localized_stage_name(id)
+        if is_valid_game_label(sname) then
+            ensure_stage_in_catalog(sname, ename, id)
+        end
+    end
+
+    if #stage_catalog > 4 then
+        stage_catalog_built = true
+    end
+end
+
+local function ensure_monster_in_catalog(name, em_id, enum_name)
+    if not is_valid_game_label(name) then return end
+    if monster_catalog_seen[name] then return end
+    monster_catalog_seen[name] = true
+    monster_catalog[#monster_catalog + 1] = {
+        key = name,
+        em_id = em_id or -1,
+        enum_name = enum_name or "",
+    }
+end
+
+local function is_boss_enemy_id(id, enum_name)
+    if type(id) ~= "number" or id < 0 then return false end
+    if not enum_name or enum_name == "INVALID" or enum_name == "MAX" or enum_name == "NONE" then
+        return false
+    end
+    if m_enemy_is_boss then
+        local res = try(function() return m_enemy_is_boss:call(nil, id) end)
+        if type(res) == "boolean" then
+            return res
+        end
+    end
+    -- RE Engine Monster Hunter convention: EM0xxx = Large Monster (Boss), EM1xxx = Small, EM5xxx = Endemic
+    return enum_name:match("^EM0%d%d%d") ~= nil
+end
+
+local function build_monster_catalog(force)
+    if monster_catalog_built and not force then return end
+    monster_catalog = {}
+    monster_catalog_seen = {}
+
+    local ids = {}
+    for id, ename in pairs(ENEMY_ID_TYPES) do
+        if is_boss_enemy_id(id, ename) then
+            ids[#ids + 1] = id
+        end
+    end
+    table.sort(ids)
+
+    for _, id in ipairs(ids) do
+        local ename = ENEMY_ID_TYPES[id]
+        local mname = get_localized_enemy_name(id)
+        if is_valid_game_label(mname) then
+            ensure_monster_in_catalog(mname, id, ename)
+        end
+    end
+
+    if #monster_catalog > 0 then
+        monster_catalog_built = true
+    end
+end
+
+local function build_weapon_catalog(force)
+    if weapon_catalog_built and not force then return end
+    weapon_catalog = {}
+    local any_localized = false
+    for i = 0, 13 do
+        local wname = get_localized_weapon_name(i) or DEFAULT_WEAPON_NAMES_ZH[i] or DEFAULT_WEAPON_NAMES_EN[i]
+        if wname and wname ~= DEFAULT_WEAPON_NAMES_ZH[i] then
+            any_localized = true
+        end
+        weapon_catalog[#weapon_catalog + 1] = {
+            wp_type = i,
+            key = wname,
+            zh_fallback = DEFAULT_WEAPON_NAMES_ZH[i],
+        }
+    end
+    if any_localized or m_weapon_name ~= nil then
+        weapon_catalog_built = true
+    end
+end
+
+-- ============================================================================
+-- Configuration & INI Parser / Saver / Hot-Reload
 -- ============================================================================
 
 local function default_config()
@@ -256,8 +415,7 @@ local function default_config()
             ["锻炼区域"] = "在锻炼区域练招中...",
             ["训练场"] = "在锻炼区域练招中...",
             ["帐篷"] = "在帐篷整备中...",
-            ["ST503"] = "在大集会所闲逛中...",
-            ["ST502"] = "在锻炼区域练招中...",
+            ["ST502"] = "在大集会所闲逛中...",
         },
         WeaponAlias = {
             ["大剑"] = "大剑",
@@ -309,9 +467,11 @@ end
 
 local function parse_ini_content(raw)
     local next_cfg = default_config()
+    -- Reset alias tables before reading explicit sections from file if section exists
     if raw:sub(1, 3) == "\xEF\xBB\xBF" then
         raw = raw:sub(4)
     end
+    local seen_sections = {}
     local section = ""
     for line in (raw .. "\n"):gmatch("([^\r\n]*)\r?\n") do
         local s = trim(line)
@@ -319,6 +479,15 @@ local function parse_ini_content(raw)
             local sec = s:match("^%[([^%]]+)%]$")
             if sec then
                 section = trim(sec)
+                if not seen_sections[section] then
+                    seen_sections[section] = true
+                    if section == "LocationAlias" then next_cfg.LocationAlias = {}
+                    elseif section == "WeaponAlias" then next_cfg.WeaponAlias = {}
+                    elseif section == "QuestTypeAlias" then next_cfg.QuestTypeAlias = {}
+                    elseif section == "MonsterAlias" then next_cfg.MonsterAlias = {}
+                    elseif section == "QuestAlias" then next_cfg.QuestAlias = {}
+                    end
+                end
             else
                 local eq = s:find("=", 1, true)
                 if eq then
@@ -342,15 +511,15 @@ local function parse_ini_content(raw)
                             elseif k == "ShowWeapon" then next_cfg.ShowWeapon = parse_bool(v, next_cfg.ShowWeapon)
                             elseif k == "IdleText" then next_cfg.IdleText = v
                             end
-                        elseif section == "LocationAlias" then
+                        elseif section == "LocationAlias" and v ~= "" then
                             next_cfg.LocationAlias[k] = v
-                        elseif section == "WeaponAlias" then
+                        elseif section == "WeaponAlias" and v ~= "" then
                             next_cfg.WeaponAlias[k] = v
-                        elseif section == "QuestTypeAlias" then
+                        elseif section == "QuestTypeAlias" and v ~= "" then
                             next_cfg.QuestTypeAlias[k] = v
-                        elseif section == "MonsterAlias" then
+                        elseif section == "MonsterAlias" and v ~= "" then
                             next_cfg.MonsterAlias[k] = v
-                        elseif section == "QuestAlias" then
+                        elseif section == "QuestAlias" and v ~= "" then
                             next_cfg.QuestAlias[k] = v
                         end
                     end
@@ -386,83 +555,55 @@ local function load_ini_if_changed(force)
     return false
 end
 
-local function save_general_to_ini()
-    local raw = read_file_raw(active_ini_path)
-    local general_vals = {
-        Enabled = cfg.Enabled and "1" or "0",
-        PollMs = tostring(math.floor(cfg.PollMs)),
-        ClearRichPresence = cfg.ClearRichPresence and "1" or "0",
-        InQuestFormat = cfg.InQuestFormat,
-        ReplaceQuestWithTarget = cfg.ReplaceQuestWithTarget and "1" or "0",
-        ShowQuestType = cfg.ShowQuestType and "1" or "0",
-        ShowFieldCombat = cfg.ShowFieldCombat and "1" or "0",
-        FieldCombatFormat = cfg.FieldCombatFormat,
-        ShowLocation = cfg.ShowLocation and "1" or "0",
-        ShowActivity = cfg.ShowActivity and "1" or "0",
-        LocationFormat = cfg.LocationFormat,
-        ShowWeapon = cfg.ShowWeapon and "1" or "0",
-        IdleText = cfg.IdleText,
-    }
+local function sorted_keys(tbl)
+    local keys = {}
+    for k, v in pairs(tbl) do
+        if type(k) == "string" and non_empty(v) then
+            keys[#keys + 1] = k
+        end
+    end
+    table.sort(keys)
+    return keys
+end
 
-    local out_lines = {}
-    local seen = {}
-    if raw then
-        local in_general = false
-        for line in (raw .. "\n"):gmatch("([^\r\n]*)\r?\n") do
-            local s = trim(line)
-            local sec = s:match("^%[([^%]]+)%]$")
-            if sec then
-                if in_general then
-                    for k, v in pairs(general_vals) do
-                        if not seen[k] then
-                            out_lines[#out_lines + 1] = k .. "=" .. v
-                            seen[k] = true
-                        end
-                    end
-                end
-                in_general = (trim(sec) == "General")
-                out_lines[#out_lines + 1] = line
-            elseif in_general and s ~= "" and s:sub(1, 1) ~= ";" and s:sub(1, 1) ~= "#" then
-                local eq = s:find("=", 1, true)
-                if eq then
-                    local k = trim(s:sub(1, eq - 1))
-                    if general_vals[k] ~= nil then
-                        out_lines[#out_lines + 1] = k .. "=" .. general_vals[k]
-                        seen[k] = true
-                    else
-                        out_lines[#out_lines + 1] = line
-                    end
-                else
-                    out_lines[#out_lines + 1] = line
-                end
-            else
-                out_lines[#out_lines + 1] = line
-            end
+local function save_config_to_ini()
+    local lines = {}
+    lines[#lines + 1] = "; MHWildsSteamPresence — 在 Steam 好友列表显示《怪物猎人：荒野》实时状态"
+    lines[#lines + 1] = "; 支持热重载：修改本文件保存后约 1~2 秒内自动生效，或在游戏内按 Insert 打开 REFramework 菜单编辑"
+    lines[#lines + 1] = ""
+    lines[#lines + 1] = "[General]"
+    lines[#lines + 1] = "Enabled=" .. (cfg.Enabled and "1" or "0")
+    lines[#lines + 1] = "PollMs=" .. tostring(math.floor(cfg.PollMs or 500))
+    lines[#lines + 1] = "ClearRichPresence=" .. (cfg.ClearRichPresence and "1" or "0")
+    lines[#lines + 1] = "InQuestFormat=" .. tostring(cfg.InQuestFormat)
+    lines[#lines + 1] = "ReplaceQuestWithTarget=" .. (cfg.ReplaceQuestWithTarget and "1" or "0")
+    lines[#lines + 1] = "ShowQuestType=" .. (cfg.ShowQuestType and "1" or "0")
+    lines[#lines + 1] = "ShowFieldCombat=" .. (cfg.ShowFieldCombat and "1" or "0")
+    lines[#lines + 1] = "FieldCombatFormat=" .. tostring(cfg.FieldCombatFormat)
+    lines[#lines + 1] = "ShowLocation=" .. (cfg.ShowLocation and "1" or "0")
+    lines[#lines + 1] = "ShowActivity=" .. (cfg.ShowActivity and "1" or "0")
+    lines[#lines + 1] = "LocationFormat=" .. tostring(cfg.LocationFormat)
+    lines[#lines + 1] = "ShowWeapon=" .. (cfg.ShowWeapon and "1" or "0")
+    lines[#lines + 1] = "IdleText=" .. tostring(cfg.IdleText)
+
+    local function write_section(title, comment, tbl)
+        lines[#lines + 1] = ""
+        lines[#lines + 1] = "[" .. title .. "]"
+        if comment then
+            lines[#lines + 1] = "; " .. comment
         end
-        if in_general then
-            for k, v in pairs(general_vals) do
-                if not seen[k] then
-                    out_lines[#out_lines + 1] = k .. "=" .. v
-                    seen[k] = true
-                end
-            end
-        end
-        while #out_lines > 0 and out_lines[#out_lines] == "" do
-            table.remove(out_lines)
-        end
-    else
-        out_lines[#out_lines + 1] = "[General]"
-        for _, k in ipairs({
-            "Enabled", "PollMs", "ClearRichPresence", "InQuestFormat",
-            "ReplaceQuestWithTarget", "ShowQuestType", "ShowFieldCombat",
-            "FieldCombatFormat", "ShowLocation", "ShowActivity",
-            "LocationFormat", "ShowWeapon", "IdleText",
-        }) do
-            out_lines[#out_lines + 1] = k .. "=" .. general_vals[k]
+        for _, k in ipairs(sorted_keys(tbl)) do
+            lines[#lines + 1] = k .. " = " .. trim(tbl[k])
         end
     end
 
-    local content = table.concat(out_lines, "\r\n") .. "\r\n"
+    write_section("LocationAlias", "区域原名/枚举 = 自定义显示文字", cfg.LocationAlias)
+    write_section("WeaponAlias", "武器原名 = 自定义显示文字", cfg.WeaponAlias)
+    write_section("QuestTypeAlias", "任务类型 = 自定义短名", cfg.QuestTypeAlias)
+    write_section("MonsterAlias", "怪物原名 = 自定义显示文字（例如：锁刃龙 = 锁哥）", cfg.MonsterAlias)
+    write_section("QuestAlias", "任务原名 = 自定义显示文字", cfg.QuestAlias)
+
+    local content = table.concat(lines, "\r\n") .. "\r\n"
     local f = io.open(active_ini_path, "wb")
     if f then
         f:write(content)
@@ -486,7 +627,7 @@ local function get_master_character()
 end
 
 local function get_weapon_info(char)
-    if not char then return nil, nil end
+    if not char then return "", "", "", -1 end
     local wp_type = safe_call(char, "get_WeaponType")
     if type(wp_type) ~= "number" then
         local wp = safe_call(char, "get_Weapon")
@@ -500,11 +641,14 @@ local function get_weapon_info(char)
 
     local function resolve_wp(t)
         local raw_name = get_localized_weapon_name(t)
-        if not raw_name then return "" end
-        return cfg.WeaponAlias[raw_name] or raw_name
+        if not raw_name then return "", "" end
+        local alias = non_empty(cfg.WeaponAlias[raw_name])
+        return alias or raw_name, raw_name
     end
 
-    return resolve_wp(wp_type), resolve_wp(sub_wp_type)
+    local wp_disp, wp_raw = resolve_wp(wp_type)
+    local sub_disp = resolve_wp(sub_wp_type)
+    return wp_disp, sub_disp, wp_raw, (type(wp_type) == "number" and wp_type or -1)
 end
 
 local function get_hunter_rank()
@@ -550,29 +694,32 @@ local function map_mission_type(type_enum_name, is_arena)
             raw_label = "自由任务"
         end
     end
-    return cfg.QuestTypeAlias[raw_label] or raw_label, raw_label
+    return non_empty(cfg.QuestTypeAlias[raw_label]) or raw_label, raw_label
 end
 
 local function resolve_monster_name_from_ctx(ctx)
-    if not ctx then return nil end
+    if not ctx then return nil, nil end
     local em_id = safe_call(ctx, "get_EmID")
-    local name = get_localized_enemy_name(em_id)
-    if not name then return nil end
-    return cfg.MonsterAlias[name] or name
+    local raw_name = get_localized_enemy_name(em_id)
+    if not raw_name then return nil, nil end
+    ensure_monster_in_catalog(raw_name, em_id, ENEMY_ID_TYPES[em_id])
+    return non_empty(cfg.MonsterAlias[raw_name]) or raw_name, raw_name
 end
 
 local function collect_quest_targets(director)
     local targets = {}
+    local raw_targets = {}
     local seen = {}
 
     local function add_enemy(enemy)
         if not enemy then return end
         local ctx_holder = safe_field(enemy, "_Context")
         local ctx = safe_field(ctx_holder, "_Em")
-        local name = resolve_monster_name_from_ctx(ctx)
-        if name and not seen[name] then
-            seen[name] = true
-            targets[#targets + 1] = name
+        local disp, raw_name = resolve_monster_name_from_ctx(ctx)
+        if disp and raw_name and not seen[raw_name] then
+            seen[raw_name] = true
+            targets[#targets + 1] = disp
+            raw_targets[#raw_targets + 1] = raw_name
         end
     end
 
@@ -593,15 +740,16 @@ local function collect_quest_targets(director)
         end)
     end
 
-    return targets
+    return targets, raw_targets
 end
 
 local function collect_field_combat_monsters(char)
     local targets = {}
+    local raw_targets = {}
     local seen = {}
-    if not char then return targets end
+    if not char then return targets, raw_targets end
     if safe_call(char, "get_IsCombatBoss") ~= true then
-        return targets
+        return targets, raw_targets
     end
     local combat_list = safe_call(char, "get_CombatEnemyList")
     if combat_list and m_enemy_of_key then
@@ -611,16 +759,17 @@ local function collect_field_combat_monsters(char)
                 local ctx = safe_field(safe_field(enemy, "_Context"), "_Em")
                 local is_boss = safe_call(ctx, "get_IsBoss")
                 if is_boss == nil or is_boss == true then
-                    local name = resolve_monster_name_from_ctx(ctx)
-                    if name and not seen[name] then
-                        seen[name] = true
-                        targets[#targets + 1] = name
+                    local disp, raw_name = resolve_monster_name_from_ctx(ctx)
+                    if disp and raw_name and not seen[raw_name] then
+                        seen[raw_name] = true
+                        targets[#targets + 1] = disp
+                        raw_targets[#raw_targets + 1] = raw_name
                     end
                 end
             end
         end)
     end
-    return targets
+    return targets, raw_targets
 end
 
 local function read_active_quest()
@@ -642,9 +791,9 @@ local function read_active_quest()
     if title_obj ~= nil and m_create_message then
         raw_title = clean_text(try(function() return m_create_message:call(nil, title_obj) end))
     end
-    local aliased_title = raw_title and (cfg.QuestAlias[raw_title] or raw_title) or ""
+    local aliased_title = raw_title and (non_empty(cfg.QuestAlias[raw_title]) or raw_title) or ""
 
-    local targets = collect_quest_targets(director)
+    local targets, raw_targets = collect_quest_targets(director)
 
     local q_members = get_session_member_count(SESSION_QUEST)
     local players = math.max(1, q_members)
@@ -669,6 +818,7 @@ local function read_active_quest()
         title = aliased_title,
         raw_title = raw_title or "",
         targets = targets,
+        raw_targets = raw_targets,
         players = players,
         max_players = max_players,
     }
@@ -706,7 +856,7 @@ local function read_facility_activity(char)
     end
 
     if safe_call(char, "get_IsInTent") == true or safe_call(char, "get_IsInTempTent") == true then
-        return cfg.LocationAlias["帐篷"] or "在帐篷整备中..."
+        return non_empty(cfg.LocationAlias["帐篷"]) or "在帐篷整备中..."
     end
 
     if is_fishing(char) then
@@ -722,6 +872,10 @@ local function read_location_info(char)
     local stage_enum = (type(stage_id) == "number" and STAGE_TYPES[stage_id]) or ""
     local stage_full = get_localized_stage_name(stage_id) or ""
 
+    if is_valid_game_label(stage_full) then
+        ensure_stage_in_catalog(stage_full, stage_enum, stage_id)
+    end
+
     local area_id = safe_call(safe_call(char, "get_LifeArea"), "get_NowArea")
     local area_enum = (type(area_id) == "number" and AREA_TYPES[area_id]) or ""
     local in_camp = (area_enum == "BASE_CAMP") or (safe_call(char, "get_IsInBaseCamp") == true)
@@ -736,60 +890,81 @@ local function read_location_info(char)
         in_camp = in_camp,
         in_village = in_village,
         in_training = in_training,
+        location_key = stage_full,
         location_text = "",
     }
 
-    if in_training or stage_enum == "ST502" or stage_full:find("训练") or stage_full:find("锻炼") or stage_full:lower():find("training") then
-        info.location_text = cfg.LocationAlias["锻炼区域"]
-            or cfg.LocationAlias["训练场"]
-            or cfg.LocationAlias[stage_enum]
+    -- 1. Training Area (verified strictly by engine flag or localized training name; NEVER ST502!)
+    local lower_stage = stage_full:lower()
+    if in_training or stage_full:find("训练") or stage_full:find("锻炼") or lower_stage:find("training") then
+        info.location_key = is_valid_game_label(stage_full) and stage_full or "锻炼区域"
+        info.location_text = non_empty(cfg.LocationAlias[stage_full])
+            or non_empty(cfg.LocationAlias["锻炼区域"])
+            or non_empty(cfg.LocationAlias["训练场"])
             or "在锻炼区域练招中..."
         return info
     end
 
+    -- 2. Facility / Tent / Fishing activity
     local act = read_facility_activity(char)
     if act then
         info.location_text = act
         return info
     end
 
-    if stage_enum == "ST503" or stage_full:find("大集会") or stage_full:find("集会") or stage_full:lower():find("grand hub") then
-        info.location_text = cfg.LocationAlias["大集会所"]
-            or cfg.LocationAlias[stage_full]
-            or cfg.LocationAlias[stage_enum]
+    -- 3. Grand Hub (大集会所 — confirmed stage_id 502 / ST502 in MHWilds!)
+    if stage_id == 502 or stage_enum == "ST502" or stage_full:find("大集会") or stage_full:find("集会")
+        or lower_stage:find("grand hub") or lower_stage:find("gathering hub") then
+        info.location_key = is_valid_game_label(stage_full) and stage_full or "大集会所"
+        info.location_text = non_empty(cfg.LocationAlias[stage_full])
+            or non_empty(cfg.LocationAlias["大集会所"])
+            or non_empty(cfg.LocationAlias[stage_enum])
             or "在大集会所闲逛中..."
         return info
     end
 
+    -- 4. Any other Stage (respects user's custom LocationAlias first!)
     if stage_full ~= "" then
+        info.location_key = stage_full
         if in_camp then
-            local camp_key = stage_full .. "·大本营"
-            info.location_text = cfg.LocationAlias[camp_key]
-                or cfg.LocationAlias["大本营"]
-                or (stage_full .. "大本营")
+            local camp_override = non_empty(cfg.LocationAlias[stage_full .. "·大本营"])
+            if camp_override then
+                info.location_text = camp_override
+                return info
+            end
+        elseif in_village then
+            local vil_override = non_empty(cfg.LocationAlias[stage_full .. "·聚落"])
+            if vil_override then
+                info.location_text = vil_override
+                return info
+            end
+        end
+
+        local stage_override = non_empty(cfg.LocationAlias[stage_full]) or non_empty(cfg.LocationAlias[stage_enum])
+        if stage_override then
+            info.location_text = stage_override
             return info
         end
-        if in_village then
-            local vil_key = stage_full .. "·聚落"
-            info.location_text = cfg.LocationAlias[vil_key]
-                or cfg.LocationAlias[stage_full]
-                or cfg.LocationAlias[stage_enum]
-                or ("在" .. stage_full .. "闲逛中")
-            return info
+
+        if in_camp then
+            info.location_text = non_empty(cfg.LocationAlias["大本营"]) or (stage_full .. "大本营")
+        elseif in_village then
+            info.location_text = "在" .. stage_full .. "闲逛中"
+        else
+            info.location_text = "在" .. stage_full .. "调查中"
         end
-        info.location_text = cfg.LocationAlias[stage_full]
-            or cfg.LocationAlias[stage_enum]
-            or ("在" .. stage_full .. "调查中")
         return info
     end
 
-    if stage_enum ~= "" and cfg.LocationAlias[stage_enum] then
-        info.location_text = cfg.LocationAlias[stage_enum]
+    local enum_override = non_empty(cfg.LocationAlias[stage_enum])
+    if enum_override then
+        info.location_text = enum_override
         return info
     end
 
     if in_camp then
-        info.location_text = cfg.LocationAlias["大本营"] or "在大本营整备中"
+        info.location_key = "大本营"
+        info.location_text = non_empty(cfg.LocationAlias["大本营"]) or "在大本营整备中"
     elseif in_village then
         info.location_text = "在聚落闲逛中"
     else
@@ -828,6 +1003,8 @@ local last_snapshot = {
     truncated_title = "",
     byte_len = 0,
     weapon = "",
+    weapon_raw = "",
+    weapon_type = -1,
     sub_weapon = "",
     hr = 0,
     players = 1,
@@ -836,6 +1013,7 @@ local last_snapshot = {
     quest = nil,
     location = nil,
     field_targets = {},
+    field_raw_targets = {},
 }
 
 local function build_presence_snapshot()
@@ -846,6 +1024,8 @@ local function build_presence_snapshot()
         truncated_title = "",
         byte_len = 0,
         weapon = "",
+        weapon_raw = "",
+        weapon_type = -1,
         sub_weapon = "",
         hr = get_hunter_rank(),
         players = 1,
@@ -854,6 +1034,7 @@ local function build_presence_snapshot()
         quest = nil,
         location = nil,
         field_targets = {},
+        field_raw_targets = {},
     }
 
     if not char then
@@ -864,8 +1045,10 @@ local function build_presence_snapshot()
         return snap
     end
 
-    local weapon, sub_weapon = get_weapon_info(char)
+    local weapon, sub_weapon, weapon_raw, weapon_type = get_weapon_info(char)
     snap.weapon = weapon or ""
+    snap.weapon_raw = weapon_raw or ""
+    snap.weapon_type = weapon_type
     snap.sub_weapon = sub_weapon or ""
 
     local loc = read_location_info(char)
@@ -925,8 +1108,12 @@ local function build_presence_snapshot()
         snap.players = out_players
         snap.max_players = 4
 
-        local field_targets = cfg.ShowFieldCombat and collect_field_combat_monsters(char) or {}
+        local field_targets, field_raw_targets = {}, {}
+        if cfg.ShowFieldCombat then
+            field_targets, field_raw_targets = collect_field_combat_monsters(char)
+        end
         snap.field_targets = field_targets
+        snap.field_raw_targets = field_raw_targets
 
         if #field_targets > 0 then
             snap.mode = "field_combat"
@@ -1096,6 +1283,21 @@ local function L(zh, en)
     return has_cjk_font and zh or en
 end
 
+-- UI selection state for the 3 custom alias editors
+local ui_stage_idx = 1
+local ui_monster_idx = 1
+local ui_monster_filter = ""
+local ui_weapon_idx = 1
+
+local function set_alias_value(tbl, key, val)
+    local t = trim(val)
+    if t == "" then
+        tbl[key] = nil
+    else
+        tbl[key] = t
+    end
+end
+
 re.on_draw_ui(function()
     local pushed = try_push_cjk_font()
     local header = L("Steam 状态显示 (MHWilds Steam Presence)", "MHWilds Steam Presence")
@@ -1166,6 +1368,238 @@ re.on_draw_ui(function()
         c, v = imgui.slider_int(L("刷新间隔 (ms)", "Poll Interval (ms)"), cfg.PollMs, 200, 5000)
         if c then cfg.PollMs = v; changed = true end
 
+        -- ====================================================================
+        -- 1. Custom Locations / Regions Editor
+        -- ====================================================================
+        if imgui.tree_node(L("区域名称自定义 (Custom Locations)", "Custom Locations")) then
+            build_stage_catalog(false)
+
+            if #stage_catalog > 0 then
+                if ui_stage_idx < 1 or ui_stage_idx > #stage_catalog then ui_stage_idx = 1 end
+
+                local stage_labels = {}
+                for i, entry in ipairs(stage_catalog) do
+                    local alias = non_empty(cfg.LocationAlias[entry.key])
+                    if alias then
+                        stage_labels[i] = "[*] " .. entry.base_label .. " -> " .. alias
+                    else
+                        stage_labels[i] = entry.base_label
+                    end
+                end
+
+                c, v = imgui.combo(L("选择区域##StageSelect", "Select Region##StageSelect"), ui_stage_idx, stage_labels)
+                if c then ui_stage_idx = v end
+
+                if last_snapshot.location and non_empty(last_snapshot.location.location_key) then
+                    imgui.same_line()
+                    if imgui.button(L("定位当前区域##PickCurStage", "Current##PickCurStage")) then
+                        local cur_key = last_snapshot.location.location_key
+                        for i, entry in ipairs(stage_catalog) do
+                            if entry.key == cur_key then
+                                ui_stage_idx = i
+                                break
+                            end
+                        end
+                    end
+                end
+
+                local sel = stage_catalog[ui_stage_idx]
+                if sel then
+                    local cur_val = cfg.LocationAlias[sel.key] or ""
+                    c, v = imgui.input_text(L("自定义显示名称 (留空用默认)##StageAlias", "Custom Display Name (blank=default)##StageAlias"), cur_val)
+                    if c then
+                        set_alias_value(cfg.LocationAlias, sel.key, v)
+                        changed = true
+                    end
+                    imgui.same_line()
+                    if imgui.button(L("恢复默认##ResetStage", "Reset##ResetStage")) then
+                        cfg.LocationAlias[sel.key] = nil
+                        changed = true
+                    end
+                    local preview_loc = non_empty(cfg.LocationAlias[sel.key]) or ("在" .. sel.key .. "调查中")
+                    imgui.text(L("该区域效果预览: ", "Region Preview: ") .. preview_loc)
+                end
+
+                if imgui.tree_node(L("展开全部区域列表 (快速批量修改)##AllStages", "List All Regions (Batch Edit)##AllStages")) then
+                    for i, entry in ipairs(stage_catalog) do
+                        local cur_val = cfg.LocationAlias[entry.key] or ""
+                        c, v = imgui.input_text(entry.base_label .. "##StageRow_" .. tostring(i), cur_val)
+                        if c then
+                            set_alias_value(cfg.LocationAlias, entry.key, v)
+                            changed = true
+                        end
+                    end
+                    imgui.tree_pop()
+                end
+            else
+                imgui.text(L("尚未加载区域列表，请进入游戏后点击刷新。", "Stage list not loaded yet; enter the game and click Refresh."))
+            end
+
+            if imgui.button(L("重新扫描游戏全部区域##RefreshStages", "Rescan Regions##RefreshStages")) then
+                cache_stage_names = {}
+                build_stage_catalog(true)
+            end
+            imgui.tree_pop()
+        end
+
+        -- ====================================================================
+        -- 2. Custom Monsters / Dragons Editor
+        -- ====================================================================
+        if imgui.tree_node(L("怪物/龙名称自定义 (Custom Monsters)", "Custom Monsters")) then
+            build_monster_catalog(false)
+
+            c, v = imgui.checkbox(L("任务中优先显示目标龙 (开启后生效最直观)##MonsterReplaceToggle", "Show target monster in quests (ReplaceQuestWithTarget)##MonsterReplaceToggle"), cfg.ReplaceQuestWithTarget)
+            if c then cfg.ReplaceQuestWithTarget = v; changed = true end
+
+            c, v = imgui.input_text(L("筛选怪物##MonsterFilter", "Filter Monster##MonsterFilter"), ui_monster_filter)
+            if c then ui_monster_filter = v; ui_monster_idx = 1 end
+
+            local filtered = {}
+            local ftext = trim(ui_monster_filter):lower()
+            for _, entry in ipairs(monster_catalog) do
+                if ftext == "" or entry.key:lower():find(ftext, 1, true)
+                    or (cfg.MonsterAlias[entry.key] and cfg.MonsterAlias[entry.key]:lower():find(ftext, 1, true)) then
+                    filtered[#filtered + 1] = entry
+                end
+            end
+
+            if #filtered > 0 then
+                if ui_monster_idx < 1 or ui_monster_idx > #filtered then ui_monster_idx = 1 end
+
+                local mon_labels = {}
+                for i, entry in ipairs(filtered) do
+                    local alias = non_empty(cfg.MonsterAlias[entry.key])
+                    if alias then
+                        mon_labels[i] = "[*] " .. entry.key .. " -> " .. alias
+                    else
+                        mon_labels[i] = entry.key
+                    end
+                end
+
+                c, v = imgui.combo(L("选择怪物/龙##MonsterSelect", "Select Monster##MonsterSelect"), ui_monster_idx, mon_labels)
+                if c then ui_monster_idx = v end
+
+                local cur_raw_target = nil
+                if last_snapshot.quest and last_snapshot.quest.raw_targets and last_snapshot.quest.raw_targets[1] then
+                    cur_raw_target = last_snapshot.quest.raw_targets[1]
+                elseif last_snapshot.field_raw_targets and last_snapshot.field_raw_targets[1] then
+                    cur_raw_target = last_snapshot.field_raw_targets[1]
+                end
+                if cur_raw_target then
+                    imgui.same_line()
+                    if imgui.button(L("定位当前目标龙##PickCurMon", "Current Target##PickCurMon")) then
+                        ui_monster_filter = ""
+                        for i, entry in ipairs(monster_catalog) do
+                            if entry.key == cur_raw_target then
+                                ui_monster_idx = i
+                                break
+                            end
+                        end
+                    end
+                end
+
+                local sel = filtered[ui_monster_idx]
+                if sel then
+                    local cur_val = cfg.MonsterAlias[sel.key] or ""
+                    c, v = imgui.input_text(L("自定义讨伐显示名称 (留空用原名)##MonAlias", "Custom Name (blank=default)##MonAlias"), cur_val)
+                    if c then
+                        set_alias_value(cfg.MonsterAlias, sel.key, v)
+                        changed = true
+                    end
+                    imgui.same_line()
+                    if imgui.button(L("恢复默认##ResetMon", "Reset##ResetMon")) then
+                        cfg.MonsterAlias[sel.key] = nil
+                        changed = true
+                    end
+                    local disp_name = non_empty(cfg.MonsterAlias[sel.key]) or sel.key
+                    imgui.text(L("讨伐显示预览: ", "Hunt Preview: ") .. "狩猎" .. disp_name .. "中")
+                end
+            else
+                imgui.text(L("未找到匹配的怪物，可清空筛选框或点击下方重新扫描。", "No matching monsters found. Clear filter or Rescan."))
+            end
+
+            local custom_mon_keys = sorted_keys(cfg.MonsterAlias)
+            if #custom_mon_keys > 0 and imgui.tree_node(string.format(L("已自定义的怪物 (%d)##CustomMonList", "Customized Monsters (%d)##CustomMonList"), #custom_mon_keys)) then
+                for _, mk in ipairs(custom_mon_keys) do
+                    imgui.text(mk .. " -> " .. tostring(cfg.MonsterAlias[mk]))
+                end
+                imgui.tree_pop()
+            end
+
+            if imgui.button(L("重新扫描全部大型怪物##RefreshMon", "Rescan Monsters##RefreshMon")) then
+                cache_enemy_names = {}
+                build_monster_catalog(true)
+            end
+            imgui.tree_pop()
+        end
+
+        -- ====================================================================
+        -- 3. Custom Weapons Editor
+        -- ====================================================================
+        if imgui.tree_node(L("武器名称自定义 (Custom Weapons)", "Custom Weapons")) then
+            build_weapon_catalog(false)
+
+            if #weapon_catalog > 0 then
+                if ui_weapon_idx < 1 or ui_weapon_idx > #weapon_catalog then ui_weapon_idx = 1 end
+
+                local wp_labels = {}
+                for i, entry in ipairs(weapon_catalog) do
+                    local alias = non_empty(cfg.WeaponAlias[entry.key])
+                    if alias and alias ~= entry.key then
+                        wp_labels[i] = "[*] " .. entry.key .. " -> " .. alias
+                    else
+                        wp_labels[i] = entry.key
+                    end
+                end
+
+                c, v = imgui.combo(L("选择武器##WeaponSelect", "Select Weapon##WeaponSelect"), ui_weapon_idx, wp_labels)
+                if c then ui_weapon_idx = v end
+
+                if last_snapshot.weapon_type >= 0 then
+                    imgui.same_line()
+                    if imgui.button(L("定位当前武器##PickCurWp", "Equipped##PickCurWp")) then
+                        for i, entry in ipairs(weapon_catalog) do
+                            if entry.wp_type == last_snapshot.weapon_type then
+                                ui_weapon_idx = i
+                                break
+                            end
+                        end
+                    end
+                end
+
+                local sel = weapon_catalog[ui_weapon_idx]
+                if sel then
+                    local cur_val = cfg.WeaponAlias[sel.key] or ""
+                    c, v = imgui.input_text(L("自定义武器显示名称 (留空用原名)##WpAlias", "Custom Weapon Name (blank=default)##WpAlias"), cur_val)
+                    if c then
+                        set_alias_value(cfg.WeaponAlias, sel.key, v)
+                        changed = true
+                    end
+                    imgui.same_line()
+                    if imgui.button(L("恢复默认##ResetWp", "Reset##ResetWp")) then
+                        cfg.WeaponAlias[sel.key] = nil
+                        changed = true
+                    end
+                end
+
+                if imgui.tree_node(L("展开全部 14 种武器列表##AllWeapons", "List All 14 Weapons##AllWeapons")) then
+                    for i, entry in ipairs(weapon_catalog) do
+                        local cur_val = cfg.WeaponAlias[entry.key] or ""
+                        c, v = imgui.input_text(entry.key .. "##WpRow_" .. tostring(i), cur_val)
+                        if c then
+                            set_alias_value(cfg.WeaponAlias, entry.key, v)
+                            changed = true
+                        end
+                    end
+                    imgui.tree_pop()
+                end
+            end
+            imgui.tree_pop()
+        end
+
+        -- ====================================================================
+        -- 4. Format Templates
+        -- ====================================================================
         if imgui.tree_node(L("格式模板设置 (Format Templates)", "Format Templates")) then
             c, v = imgui.input_text(L("任务中格式", "InQuestFormat"), cfg.InQuestFormat)
             if c then cfg.InQuestFormat = v; changed = true end
@@ -1202,11 +1636,11 @@ re.on_draw_ui(function()
         end
         imgui.same_line()
         if imgui.button(L("保存到 INI", "Save to INI")) then
-            save_general_to_ini()
+            save_config_to_ini()
         end
 
         if changed then
-            save_general_to_ini()
+            save_config_to_ini()
             local snap = try(build_presence_snapshot)
             if snap then last_snapshot = snap end
             push_desired_to_plugin(true)
@@ -1214,14 +1648,14 @@ re.on_draw_ui(function()
 
         if imgui.tree_node(L("实时调试信息 (Debug Inspector)", "Debug Inspector")) then
             imgui.text("Mode: " .. tostring(last_snapshot.mode))
-            imgui.text("Weapon: " .. tostring(last_snapshot.weapon) .. " / Sub: " .. tostring(last_snapshot.sub_weapon))
+            imgui.text("Weapon: " .. tostring(last_snapshot.weapon) .. " (raw=" .. tostring(last_snapshot.weapon_raw) .. ", type=" .. tostring(last_snapshot.weapon_type) .. ") / Sub: " .. tostring(last_snapshot.sub_weapon))
             imgui.text("HR: " .. tostring(last_snapshot.hr) .. " | Party: " .. tostring(last_snapshot.players) .. "/" .. tostring(last_snapshot.max_players) .. " | Lobby: " .. tostring(last_snapshot.lobby_players))
             if last_snapshot.location then
                 local loc = last_snapshot.location
                 imgui.text(string.format("Stage: id=%s enum=%s name=%s area=%s camp=%s training=%s",
                     tostring(loc.stage_id), tostring(loc.stage_enum), tostring(loc.stage_name),
                     tostring(loc.area_enum), tostring(loc.in_camp), tostring(loc.in_training)))
-                imgui.text("Resolved Location: " .. tostring(loc.location_text))
+                imgui.text("Location Key: " .. tostring(loc.location_key) .. " -> " .. tostring(loc.location_text))
             end
             if last_snapshot.quest then
                 local q = last_snapshot.quest
@@ -1232,6 +1666,7 @@ re.on_draw_ui(function()
             elseif #last_snapshot.field_targets > 0 then
                 imgui.text("Field Combat Targets: " .. table.concat(last_snapshot.field_targets, ", "))
             end
+            imgui.text(string.format("Catalogs: Stages=%d, Monsters=%d, Weapons=%d", #stage_catalog, #monster_catalog, #weapon_catalog))
             imgui.text("INI Path: " .. tostring(active_ini_path))
             imgui.tree_pop()
         end
