@@ -77,7 +77,7 @@
 | 🦖 **野外遭遇战识别** | 即使未接任务，在大地图探索时与大型怪物交战也能自动识别并显示正在讨伐的目标怪物。 |
 | 🧩 **零额外 Mod 依赖** | 仅需 [REFramework](https://github.com/praydog/REFramework)，无需安装 `_CatLib` 或 `reframework-d2d`。 |
 | 🎛️ **INI 热重载 + 实时调试** | 支持手动编辑 `MHWildsSteamPresence.ini` 保存后 **1~2 秒自动热重载**；内置 `Debug Inspector` 实时查看当前地图枚举、任务标题来源、字节占用与 Steam 上报状态。 |
-| 🛡️ **防覆盖自修复 & 安全保护** | 运行时通过 PE/RTTI 动态校验 `steamclient64.dll` 虚表槽位；自动修复 Steam/游戏重置为默认名称的情况；兼容 Steam 文本规范化与过滤；检测到正在游玩其他游戏时绝不覆盖。 |
+| 🛡️ **集会在线状态完整保留 & 安全保护** | 上报状态时自动读取并透传当前 Steam 集会 ID（`game_data_blob.lobby`）、`game_flags`、`owner_id` 与 `client_os_type`，且默认不清空游戏原生 Rich Presence，**完全不影响队友搜索/直连集会与 Steam 好友邀请**；运行时通过 PE/RTTI 动态校验 `steamclient64.dll` 虚表槽位，检测到游玩其他游戏时绝不覆盖。 |
 
 ---
 
@@ -143,7 +143,7 @@ MonsterHunterWilds/
 | :--- | :--- | :--- |
 | `Enabled` | `1` | `1` 启用，`0` 暂停并恢复默认游戏名 |
 | `PollMs` | `500` | 游戏状态轮询间隔（毫秒，范围 `200..10000`） |
-| `ClearRichPresence` | `1` | 同步清空游戏自带 Steam Rich Presence，防止显示冲突 |
+| `ClearRichPresence` | `0` | 默认 `0` 保留游戏原生 Steam Rich Presence（确保好友加入/集会搜索不受影响）；仅在需要强制隐藏游戏自带副行状态时设为 `1` |
 | `InQuestFormat` | `MH荒野 - {quest}({players}/{maxPlayers})` | 任务中的显示模板 |
 | `ReplaceQuestWithTarget` | `0` | `1` 时若存在目标怪物，将 `{quest}` 替换为 `狩猎xxx中` |
 | `ShowQuestType` | `0` | `1` 时自动在 `{quest}` 前附加 `{questType}·`（若该类型前缀为空则不附加） |

@@ -401,7 +401,7 @@ local function default_config()
     return {
         Enabled = true,
         PollMs = 500,
-        ClearRichPresence = true,
+        ClearRichPresence = false,
         InQuestFormat = "MH荒野 - {quest}({players}/{maxPlayers})",
         ReplaceQuestWithTarget = false,
         ShowQuestType = false,
@@ -1729,7 +1729,7 @@ re.on_draw_ui(function()
         c, v = imgui.checkbox(L("在末尾自动追加当前武器", "Append equipped weapon"), cfg.ShowWeapon)
         if c then cfg.ShowWeapon = v; changed = true end
 
-        c, v = imgui.checkbox(L("清空游戏默认 Rich Presence 防冲突", "Clear default game Rich Presence"), cfg.ClearRichPresence)
+        c, v = imgui.checkbox(L("清空游戏默认 Rich Presence (默认关闭以保留集会在线状态)", "Clear default game Rich Presence (off by default to keep Steam lobby joinable)"), cfg.ClearRichPresence)
         if c then cfg.ClearRichPresence = v; changed = true end
 
         c, v = imgui.slider_int(L("刷新间隔 (ms)", "Poll Interval (ms)"), cfg.PollMs, 200, 5000)
@@ -2056,6 +2056,9 @@ re.on_draw_ui(function()
                 imgui.text("Field Combat Targets: " .. table.concat(last_snapshot.field_targets, ", "))
             end
             imgui.text(string.format("Catalogs: Stages=%d, Monsters=%d, Weapons=%d", #stage_catalog, #monster_catalog, #weapon_catalog))
+            if st and st.lobby_steam_id and tostring(st.lobby_steam_id) ~= "0" then
+                imgui.text("Steam Lobby ID (preserved): " .. tostring(st.lobby_steam_id))
+            end
             imgui.text("INI Path: " .. tostring(active_ini_path))
             imgui.tree_pop()
         end

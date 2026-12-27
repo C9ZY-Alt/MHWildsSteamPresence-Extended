@@ -19,7 +19,7 @@ namespace {
 using namespace mhwilds_presence;
 namespace fs = std::filesystem;
 
-constexpr const char* kPluginVersion = "1.2.0";
+constexpr const char* kPluginVersion = "1.2.1";
 constexpr const char* kDefaultGameTitle = "Monster Hunter Wilds";
 
 std::atomic<bool> g_running{false};
@@ -223,7 +223,7 @@ bool ExtractJsonInt(const std::string& json, const std::string& key, int64_t& ou
 
 struct DesiredState {
     bool enabled = true;
-    bool clear_rich_presence = true;
+    bool clear_rich_presence = false;
     int64_t poll_ms = 500;
     std::string title;
     std::string default_title = kDefaultGameTitle;
@@ -273,6 +273,7 @@ void WriteStatusFile(const fs::path& path,
                      uint64_t steam_id,
                      uint64_t app_id,
                      uint64_t displayed_app_id,
+                     uint64_t lobby_steam_id,
                      const std::string& desired_title,
                      const std::string& submitted_title,
                      const std::string& confirmed_title,
@@ -285,6 +286,7 @@ void WriteStatusFile(const fs::path& path,
        << "  \"steam_id\": \"" << steam_id << "\",\n"
        << "  \"app_id\": " << app_id << ",\n"
        << "  \"displayed_app_id\": " << displayed_app_id << ",\n"
+       << "  \"lobby_steam_id\": \"" << lobby_steam_id << "\",\n"
        << "  \"desired_title\": \"" << JsonEscape(desired_title) << "\",\n"
        << "  \"submitted_title\": \"" << JsonEscape(submitted_title) << "\",\n"
        << "  \"confirmed_title\": \"" << JsonEscape(confirmed_title) << "\",\n"
@@ -354,8 +356,10 @@ void WorkerLoop() {
 
     auto flush_status = [&](bool force) {
         const uint64_t displayed_app = steam.IsReady() ? steam.GetLocalDisplayedAppId() : 0;
+        const uint64_t lobby_id = steam.IsReady() ? steam.GetLocalLobbySteamId() : 0;
         const std::string sig = std::string(steam.IsReady() ? "1" : "0") + "|" +
                                 std::to_string(displayed_app) + "|" +
+                                std::to_string(lobby_id) + "|" +
                                 active_desired_title + "|" +
                                 submitted_title + "|" +
                                 confirmed_title + "|" +
@@ -368,6 +372,7 @@ void WorkerLoop() {
                             steam.SteamId(),
                             steam.AppId(),
                             displayed_app,
+                            lobby_id,
                             active_desired_title,
                             submitted_title,
                             confirmed_title,
@@ -430,6 +435,7 @@ void WorkerLoop() {
 
             if (desired.enabled && !active_desired_title.empty()) {
                 if (submitted_title != active_desired_title) {
+                    const uint64_t lobby_id = steam.GetLocalLobbySteamId();
                     if (steam.SetGameTitle(active_desired_title)) {
                         if (desired.clear_rich_presence) {
                             steam.UploadRichPresence({});
@@ -437,7 +443,12 @@ void WorkerLoop() {
                         submitted_title = active_desired_title;
                         confirmed = false;
                         last_submit_ms = t;
-                        WriteLog("submitted title: '" + submitted_title + "'");
+                        if (lobby_id != 0) {
+                            WriteLog("submitted title: '" + submitted_title + "' (preserved Steam lobby=" +
+                                     std::to_string(lobby_id) + ")");
+                        } else {
+                            WriteLog("submitted title: '" + submitted_title + "'");
+                        }
                     }
                     flush_status(false);
                 }

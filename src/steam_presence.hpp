@@ -35,17 +35,20 @@ public:
 
     bool IsReady() const { return ready_; }
     uint64_t SteamId() const { return steam_id_; }
+    uint32_t AccountId() const { return account_id_; }
     uint64_t AppId() const { return app_id_; }
     const std::string& LastError() const { return last_error_; }
 
     // Drains pending callbacks on our Steam pipe.
     void PumpCallbacks();
 
-    // Queries Steam's local client cache for the current user's displayed game AppID and title.
+    // Queries Steam's local client cache for the current user's displayed game AppID, title, and lobby ID.
     uint64_t GetLocalDisplayedAppId() const;
+    uint64_t GetLocalLobbySteamId() const;
     std::string GetLocalDisplayedTitle() const;
 
-    // Sends CMsgClientGamesPlayed (game_extra_info) for our AppID.
+    // Sends CMsgClientGamesPlayed (game_extra_info) for our AppID while preserving
+    // the active Steam lobby_steam_id (game_data_blob), game_flags, owner_id, and client_os_type.
     // Returns false and leaves Steam untouched if another game is currently displayed.
     bool SetGameTitle(const std::string& title_utf8);
 
@@ -59,6 +62,7 @@ private:
 
     uint64_t app_id_ = kMHWildsAppId;
     uint64_t steam_id_ = 0;
+    uint32_t account_id_ = 0;
     bool ready_ = false;
     std::string last_error_;
     LogCallback logger_;

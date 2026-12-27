@@ -29,11 +29,14 @@ int main() {
     }
 
     const uint64_t displayed_app = client.GetLocalDisplayedAppId();
+    const uint64_t lobby_id = client.GetLocalLobbySteamId();
     const std::string displayed_title = client.GetLocalDisplayedTitle();
 
     std::cout << "[OK] Connected! SteamID64=" << client.SteamId()
+              << " AccountID=" << client.AccountId()
               << " TargetAppID=" << client.AppId()
               << " CurrentDisplayedAppID=" << displayed_app
+              << " LobbySteamID=" << lobby_id
               << " CurrentDisplayedTitle='" << displayed_title << "'\n";
 
     client.Shutdown();

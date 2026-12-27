@@ -3,6 +3,7 @@
 #include <windows.h>
 
 #include <algorithm>
+#include <cstdio>
 #include <cstring>
 #include <fstream>
 #include <vector>
@@ -525,6 +526,7 @@ bool SteamPresenceClient::Initialize() {
         Shutdown();
         return false;
     }
+    account_id_ = active_user;
     steam_id_ = 0x0110000100000000ULL + static_cast<uint64_t>(active_user);
 
     impl_->callback_buf = HeapAlloc(GetProcessHeap(), HEAP_ZERO_MEMORY, 64);
@@ -615,6 +617,20 @@ uint64_t SteamPresenceClient::GetLocalDisplayedAppId() const {
     return info.game_id;
 }
 
+uint64_t SteamPresenceClient::GetLocalLobbySteamId() const {
+    if (!impl_ || !impl_->client_friends || !impl_->fn_get_game_played || steam_id_ == 0) {
+        return 0;
+    }
+    FriendGameInfo info{};
+    if (!impl_->fn_get_game_played(impl_->client_friends, steam_id_, &info)) {
+        return 0;
+    }
+    if (info.game_id != 0 && info.game_id != app_id_) {
+        return 0;
+    }
+    return info.lobby_steam_id;
+}
+
 std::string SteamPresenceClient::GetLocalDisplayedTitle() const {
     if (!impl_ || !impl_->client_friends || !impl_->fn_get_game_extra_info || steam_id_ == 0) {
         return {};
@@ -636,11 +652,22 @@ bool SteamPresenceClient::SetGameTitle(const std::string& title_utf8) {
         return false;
     }
 
-    const uint64_t displayed_app = GetLocalDisplayedAppId();
-    if (displayed_app != 0 && displayed_app != app_id_) {
+    // Query Steam's current FriendGameInfo BEFORE sending so we both:
+    // 1. Refuse to overwrite if another Steam game is displayed;
+    // 2. Preserve the active Steam lobby_steam_id inside game_data_blob so
+    //    teammates can still search/join our online lobby and see "Join Game".
+    FriendGameInfo current_info{};
+    const bool has_game_info =
+        (impl_->client_friends && impl_->fn_get_game_played && steam_id_ != 0)
+            ? impl_->fn_get_game_played(impl_->client_friends, steam_id_, &current_info)
+            : false;
+
+    if (has_game_info && current_info.game_id != 0 && current_info.game_id != app_id_) {
         SetError("another game is currently displayed by Steam; leaving it untouched");
         return false;
     }
+
+    const uint64_t lobby_steam_id = has_game_info ? current_info.lobby_steam_id : 0ULL;
 
     const std::string truncated = TruncateUtf8Bytes(title_utf8, kSteamExtraInfoMaxBytes);
     if (truncated.empty()) {
@@ -648,12 +675,35 @@ bool SteamPresenceClient::SetGameTitle(const std::string& title_utf8) {
         return false;
     }
 
+    // Preserve Steam lobby association via binary KeyValues blob ("game_data" { "lobby" "<id>" })
+    std::vector<uint8_t> game_data_blob;
+    if (lobby_steam_id != 0) {
+        char lobby_str[32]{};
+        std::snprintf(lobby_str, sizeof(lobby_str), "%llu", static_cast<unsigned long long>(lobby_steam_id));
+        const size_t lobby_len = std::strlen(lobby_str);
+        game_data_blob.reserve(24 + lobby_len);
+        game_data_blob.push_back(0x00); // TYPE_NONE (root section)
+        AppendBytes(game_data_blob, "game_data", 10);
+        game_data_blob.push_back(0x01); // TYPE_STRING
+        AppendBytes(game_data_blob, "lobby", 6);
+        AppendBytes(game_data_blob, lobby_str, lobby_len + 1);
+        game_data_blob.push_back(0x08); // TYPE_END (game_data)
+        game_data_blob.push_back(0x08); // TYPE_END (root)
+    }
+
     std::vector<uint8_t> game_played;
-    game_played.reserve(truncated.size() + 32);
+    game_played.reserve(truncated.size() + game_data_blob.size() + 48);
 
     // field 2 (game_id, fixed64): tag 0x11
     game_played.push_back(0x11);
     AppendLe64(game_played, app_id_);
+
+    // field 8 (game_data_blob, bytes): tag 0x42 — preserves Steam lobby online/joinable state
+    if (!game_data_blob.empty()) {
+        game_played.push_back(0x42);
+        AppendVarint(game_played, game_data_blob.size());
+        AppendBytes(game_played, game_data_blob.data(), game_data_blob.size());
+    }
 
     // field 7 (game_extra_info, string): tag 0x3A
     game_played.push_back(0x3A);
@@ -664,13 +714,27 @@ bool SteamPresenceClient::SetGameTitle(const std::string& title_utf8) {
     game_played.push_back(0x48);
     AppendVarint(game_played, static_cast<uint64_t>(GetCurrentProcessId()));
 
+    // field 11 (game_flags, uint32): tag 0x58 -> 1
+    game_played.push_back(0x58);
+    game_played.push_back(0x01);
+
+    // field 12 (owner_id, uint32): tag 0x60 -> active Steam account ID
+    if (account_id_ != 0) {
+        game_played.push_back(0x60);
+        AppendVarint(game_played, static_cast<uint64_t>(account_id_));
+    }
+
     std::vector<uint8_t> packet;
-    packet.reserve(game_played.size() + 24);
+    packet.reserve(game_played.size() + 32);
     AppendLe32(packet, kEMsgClientGamesPlayedWithDataBlob | kProtoMask);
     AppendLe32(packet, 0U);
     packet.push_back(0x0A); // field 1 (games_played)
     AppendVarint(packet, game_played.size());
     AppendBytes(packet, game_played.data(), game_played.size());
+
+    // outer field 2 (client_os_type, uint32): tag 0x10 -> 16 (k_EOSTypeWin10)
+    packet.push_back(0x10);
+    packet.push_back(0x10);
 
     if (!impl_->fn_send_message(impl_->shared_conn,
                                 impl_->hconn,
