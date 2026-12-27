@@ -1,182 +1,271 @@
-# MHWildsSteamPresence — 怪物猎人：荒野 Steam 更多状态显示
+<div align="center">
 
-[![Build & Package](https://github.com/Emptysky281/MHWildsSteamPresence/actions/workflows/build.yml/badge.svg)](https://github.com/Emptysky281/MHWildsSteamPresence/actions/workflows/build.yml)
-[![License: MIT](https://img.shields.io/badge/License-MIT-green.svg)](LICENSE)
+# 🐉 MHWildsSteamPresence
 
-在 Steam 好友列表中实时显示你在《怪物猎人：荒野》（Monster Hunter Wilds, AppID `2246340`）中的游戏状态：正在讨伐哪一条龙、当前任务名称与任务类型（主线/自由/调查/活动/斗技等）、队伍人数、正在使用的武器、是否在大集会所闲逛、正在哪张地图调查、大本营/锻炼区域/帐篷/钓鱼/滚木桶等活动。
+**《怪物猎人：荒野》Steam 好友列表实时状态显示 Mod**  
+*Real-time Steam Friends Rich Status for Monster Hunter Wilds (REFramework)*
 
-> 灵感与 Steam 通信方案参考自《怪物猎人：世界》的 `MHWSteamPresence`，针对《怪物猎人：荒野》与 REFramework 从零重新设计与实现。
+<p>
+  <a href="https://github.com/Emptysky281/MHWildsSteamPresence/actions/workflows/build.yml">
+    <img src="https://img.shields.io/github/actions/workflow/status/Emptysky281/MHWildsSteamPresence/build.yml?branch=main&style=flat-square&logo=githubactions&label=Build" alt="Build Status">
+  </a>
+  <a href="https://github.com/Emptysky281/MHWildsSteamPresence/releases/latest">
+    <img src="https://img.shields.io/github/v/release/Emptysky281/MHWildsSteamPresence?style=flat-square&logo=github&label=Release&color=blue" alt="Latest Release">
+  </a>
+  <a href="https://github.com/Emptysky281/MHWildsSteamPresence/releases">
+    <img src="https://img.shields.io/github/downloads/Emptysky281/MHWildsSteamPresence/total?style=flat-square&label=Downloads&color=brightgreen" alt="Downloads">
+  </a>
+  <img src="https://img.shields.io/badge/Game-MH%20Wilds%20(2246340)-orange?style=flat-square&logo=steam" alt="Monster Hunter Wilds">
+  <img src="https://img.shields.io/badge/Platform-Windows%20x64-0078D6?style=flat-square&logo=windows" alt="Windows x64">
+  <a href="LICENSE">
+    <img src="https://img.shields.io/badge/License-MIT-green?style=flat-square" alt="MIT License">
+  </a>
+</p>
 
----
+<p>
+  <a href="#-效果预览">效果预览</a> •
+  <a href="#-核心特性">核心特性</a> •
+  <a href="#-快速安装">快速安装</a> •
+  <a href="#-配置与自定义">配置与自定义</a> •
+  <a href="#-技术架构">技术架构</a> •
+  <a href="#-从源码编译">从源码编译</a> •
+  <a href="#-常见问题">常见问题</a>
+</p>
 
-## 显示效果示例 / Examples
-
-| 游戏内场景 | Steam 好友列表显示效果 |
-| --- | --- |
-| 狩猎任务中（显示任务名） | `MH荒野 - 自由·黑炎的咆哮（2/4） · 太刀` |
-| 狩猎任务中（替换为目标怪物） | `MH荒野 - 狩猎锁刃龙中（4/4） · 盾斧` |
-| 大地图野外遭遇大型怪物交战 | `MH荒野 - 野外讨伐煌雷龙中（1/4） · 弓` |
-| 在大集会所挂机/聚会 | `MH荒野 - 在大集会所闲逛中... · 笛子` |
-| 在各区域大地图调查 | `MH荒野 - 在天堑沙原调查中 · 大剑` |
-| 在大本营 / 锻炼区域 / 帐篷 | `MH荒野 - 在锻炼区域练招中... · 虫棍` |
-| 标题界面 / 选人界面 | `Monster Hunter Wilds` |
-
-> **说明**：Steam 客户端会将自定义游戏状态（`game_extra_info`）截断到 **63 个 UTF-8 字节**（1 个中文字符占 3 字节）。本 Mod 会在字符边界安全截断，并在 REFramework 菜单中实时显示字节占用计数。
-
----
-
-## 核心特性 / Features
-
-- **零额外脚本依赖**：只需安装 [REFramework](https://github.com/praydog/REFramework)，不依赖 `_CatLib` 或 `reframework-d2d`。
-- **完整荒野状态识别**：
-  - 任务状态：任务名、任务类型（主线/自由/调查/实地调查/活动/斗技大会/挑战/支线）、目标怪物列表、实时任务人数与人数上限（`players/maxPlayers`）。
-  - 野外遭遇战：非任务状态下在大地图与大型怪物交战时，自动识别并显示正在讨伐的怪物名称。
-  - 位置与活动：大集会所（Grand Hub）、五大区域地图调查与大本营、聚落、锻炼区域（训练场）、帐篷整备、钓鱼、滚木桶挑战、干饭、撸猪等。
-  - 武器显示：自动读取主武器与副武器，支持自定义简称别名。
-- **双配置方式（INI 热重载 + 游戏内 ImGui 菜单）**：
-  - 编辑 `reframework/plugins/MHWildsSteamPresence.ini` 保存后 1~2 秒内自动热重载，无需重启游戏。
-  - 也可在游戏中按 `Insert` 打开 REFramework -> `Script Generated UI` -> `MHWilds Steam Presence` 实时切换开关、编辑模板、预览字节长度与查看实时调试状态。
-- **动态 Steam 客户端适配与防覆盖自修复**：
-  - 运行时通过解析本地 `steamclient64.dll` 的 PE/RTTI 虚表校验接口槽位，降低 Steam 客户端更新导致崩溃的风险。
-  - 自动检测游戏或 Steam 客户端将状态重置为默认 `"Monster Hunter Wilds"` 的情况并自动修复。
-  - 安全保护：若检测到 Steam 当前显示的是其他游戏，绝不覆盖修改。
+</div>
 
 ---
 
-## 安装方法 / Installation
+让你的 Steam 好友一眼看到你在《怪物猎人：荒野》里正在做什么——**正在讨伐哪条龙、任务类型（主线/自由/调查/活动/斗技）、当前队伍人数、正在使用的武器、是否在大集会所闲逛、正在哪张地图调查，还是在锻炼区域练招或野外遭遇战**。
 
-### 前置要求
-- Steam 版《怪物猎人：荒野》（Monster Hunter Wilds）
-- [REFramework](https://github.com/praydog/REFramework)（将 `dinput8.dll` 放入游戏根目录）
+> [!NOTE]
+> 本项目的 Steam 客户端通信方案灵感源自《怪物猎人：世界》的 `MHWSteamPresence`，面向《怪物猎人：荒野》与 REFramework 从零重新设计与开源实现。
 
-### 安装步骤
-1. 从 [Releases](https://github.com/Emptysky281/MHWildsSteamPresence/releases) 下载 `MHWildsSteamPresence.zip`（或自行编译）。
-2. 将压缩包内的 `reframework` 文件夹解压覆盖到游戏根目录（与 `MonsterHunterWilds.exe` 同级）：
-   ```text
-   MonsterHunterWilds/
-   ├── dinput8.dll                                  # REFramework
-   ├── MonsterHunterWilds.exe
-   └── reframework/
-       ├── autorun/
-       │   └── MHWildsSteamPresence.lua             # 游戏状态采集 & ImGui 菜单
-       └── plugins/
-           ├── MHWildsSteamPresence.dll             # Steam IPC 原生插件
-           └── MHWildsSteamPresence.ini             # 配置文件（支持热重载）
-   ```
-3. 启动游戏即可生效！
+---
 
-也可以在仓库目录下使用 PowerShell 一键安装脚本：
+## ✨ 效果预览
+
+当你在游戏中游玩时，你的 Steam 好友列表将实时呈现对应状态：
+
+```text
+● 你的 Steam 昵称
+  游戏中 · MH荒野 - 狩猎锁刃龙中（4/4） · 太刀
+```
+
+| 🎮 游戏内场景 | 💬 Steam 好友列表显示效果 |
+| :--- | :--- |
+| **狩猎任务（显示任务名）** | `MH荒野 - 自由·黑炎的咆哮（2/4） · 太刀` |
+| **狩猎任务（替换为目标怪物）** | `MH荒野 - 狩猎锁刃龙中（4/4） · 盾斧` |
+| **大地图野外遭遇大型怪物交战** | `MH荒野 - 野外讨伐煌雷龙中（1/4） · 弓` |
+| **在大集会所挂机 / 聚会** | `MH荒野 - 在大集会所闲逛中... · 笛子` |
+| **在各区域大地图探索调查** | `MH荒野 - 在天堑沙原调查中 · 大剑` |
+| **锻炼区域 / 大本营 / 帐篷** | `MH荒野 - 在锻炼区域练招中... · 虫棍` |
+| **标题界面 / 选人 / 读盘中** | `Monster Hunter Wilds` |
+
+> [!TIP]
+> Steam 客户端对 `game_extra_info` 存在 **63 个 UTF-8 字节** 长度上限（1 个汉字占 3 字节）。本 Mod 会在 UTF-8 字符边界自动安全截断（绝不产生乱码），并在游戏内 REFramework 菜单中实时显示当前字节占用 `XX / 63`。
+
+---
+
+## 🌟 核心特性
+
+| 特性 | 说明 |
+| :--- | :--- |
+| 🎯 **完整状态追踪** | 支持任务名、任务类型（主线/自由/调查/实地调查/活动/斗技/挑战/支线）、目标怪物、实时队伍人数（`players/maxPlayers`）、主副武器、大集会所、五大地图调查与大本营、锻炼区域、帐篷、钓鱼、滚木桶、干饭、撸猪等。 |
+| 🦖 **野外遭遇战识别** | 即使未接任务，在大地图探索时与大型怪物交战也能自动识别并显示正在讨伐的目标怪物。 |
+| 🧩 **零额外 Mod 依赖** | 仅需 [REFramework](https://github.com/praydog/REFramework)，无需安装 `_CatLib` 或 `reframework-d2d`。 |
+| 🎛️ **双配置方式 + 热重载** | 支持编辑 `MHWildsSteamPresence.ini` 保存后 **1~2 秒自动生效**；也可在游戏内按 `Insert` 打开 REFramework ImGui 菜单可视化调整模板、预览效果和查看实时调试信息。 |
+| 🛡️ **防覆盖自修复 & 安全保护** | 运行时通过 PE/RTTI 动态校验 `steamclient64.dll` 虚表槽位；自动修复 Steam/游戏重置为默认名称的情况；检测到正在游玩其他游戏时绝不覆盖。 |
+
+---
+
+## 📦 快速安装
+
+### 前置条件
+- Steam 正版 **Monster Hunter Wilds**（AppID `2246340`）
+- 已安装 [REFramework](https://github.com/praydog/REFramework)（游戏根目录存在 `dinput8.dll`）
+
+### 方法一：直接下载 Release（推荐）
+
+1. 前往 [**Releases 页面**](https://github.com/Emptysky281/MHWildsSteamPresence/releases/latest) 下载最新的 `MHWildsSteamPresence.zip`。
+2. 将压缩包内的 `reframework` 文件夹直接解压覆盖到游戏根目录（与 `MonsterHunterWilds.exe` 同级）：
+
+```text
+MonsterHunterWilds/
+├── dinput8.dll                                  # REFramework
+├── MonsterHunterWilds.exe
+└── reframework/
+    ├── autorun/
+    │   └── MHWildsSteamPresence.lua             # 状态采集 + INI 热重载 + ImGui 菜单
+    └── plugins/
+        ├── MHWildsSteamPresence.dll             # 原生 C++ Steam IPC 插件
+        └── MHWildsSteamPresence.ini             # 配置文件（UTF-8）
+```
+
+3. 启动游戏即可自动生效！按 `Insert` 可在 `Script Generated UI` → `MHWilds Steam Presence` 中查看连接状态与实时预览。
+
+### 方法二：PowerShell 一键安装（源码构建用户）
+
 ```powershell
+# 自动编译并打包
+.\scripts\build.ps1
+
+# 自动检测 Steam 荒野安装路径并部署（保留已有自定义 INI）
 .\scripts\install.ps1
 ```
 
 ---
 
-## 配置说明 / Configuration (`MHWildsSteamPresence.ini`)
+## ⚙️ 配置与自定义
 
-### `[General]` 主要选项
+配置文件位于 `reframework/plugins/MHWildsSteamPresence.ini`（**请保持 UTF-8 编码**），修改保存后无需重启游戏，约 1~2 秒内自动热重载。
+
+### 常用开关一览
+
+- 想把任务名直接替换成 **`狩猎xxx中`**：将 `ReplaceQuestWithTarget=1`
+- 想在任务名前自动加上 **`自由·` / `调查·` / `主线·`**：将 `ShowQuestType=1`
+- 想关闭武器后缀：将 `ShowWeapon=0`
+- 想自由修改前缀腾出更多中文字数：编辑 `InQuestFormat` / `LocationFormat`（例如去掉 `MH荒野 - ` 前缀）
+
+<details>
+<summary><b>📋 展开查看全部 <code>[General]</code> 配置项</b></summary>
 
 | 键名 | 默认值 | 说明 |
-| --- | --- | --- |
+| :--- | :--- | :--- |
 | `Enabled` | `1` | `1` 启用，`0` 暂停并恢复默认游戏名 |
-| `PollMs` | `500` | 状态轮询间隔（毫秒，`200..10000`） |
-| `ClearRichPresence` | `1` | 同步清空游戏默认 Steam Rich Presence，防止显示冲突 |
+| `PollMs` | `500` | 游戏状态轮询间隔（毫秒，范围 `200..10000`） |
+| `ClearRichPresence` | `1` | 同步清空游戏自带 Steam Rich Presence，防止显示冲突 |
 | `InQuestFormat` | `MH荒野 - {quest}（{players}/{maxPlayers}）` | 任务中的显示模板 |
-| `ReplaceQuestWithTarget` | `0` | `1` 时任务中有目标怪物则将 `{quest}` 替换为 `狩猎xxx中` |
-| `ShowQuestType` | `0` | `1` 时自动在 `{quest}` 前追加任务类型（如 `自由·xxx`） |
-| `ShowFieldCombat` | `1` | 大地图野外与大型怪物交战时显示讨伐目标 |
+| `ReplaceQuestWithTarget` | `0` | `1` 时若存在目标怪物，将 `{quest}` 替换为 `狩猎xxx中` |
+| `ShowQuestType` | `0` | `1` 时自动在 `{quest}` 前附加 `{questType}·` |
+| `ShowFieldCombat` | `1` | 非任务野外遭遇大型怪物交战时显示讨伐目标 |
 | `FieldCombatFormat` | `MH荒野 - 野外讨伐{targets}中（{players}/{maxPlayers}）` | 野外交战显示模板 |
-| `ShowLocation` | `1` | 不在任务中时显示当前所在区域/大集会所/营地 |
-| `ShowActivity` | `1` | 显示帐篷/钓鱼/滚木桶/干饭等特殊活动 |
-| `LocationFormat` | `MH荒野 - {location}` | 非任务状态位置模板 |
-| `ShowWeapon` | `1` | 自动在末尾追加 ` · {weapon}`（模板中已有 `{weapon}` 则不重复） |
-| `IdleText` | `Monster Hunter Wilds` | 标题/选人/读盘界面或关闭位置显示时的文字 |
+| `ShowLocation` | `1` | 不在任务中时显示当前大集会所 / 地图调查 / 大本营 |
+| `ShowActivity` | `1` | 显示帐篷整备、钓鱼、滚木桶、干饭、撸猪等特殊活动 |
+| `LocationFormat` | `MH荒野 - {location}` | 非任务位置显示模板 |
+| `ShowWeapon` | `1` | 自动在末尾追加 ` · {weapon}`（模板中已有 `{weapon}` 时不重复） |
+| `IdleText` | `Monster Hunter Wilds` | 标题界面、选人界面、读盘中或关闭位置显示时的文字 |
 
-### 可用模板占位符 / Placeholders
+</details>
 
-- `{quest}`：最终任务显示文本（受 `ReplaceQuestWithTarget` 与 `ShowQuestType` 控制）
-- `{title}`：任务原名（支持 `[QuestAlias]` 别名）
-- `{questType}`：任务类型（支持 `[QuestTypeAlias]` 别名）
-- `{targets}`：目标怪物名称，多怪以 `、` 连接（支持 `[MonsterAlias]` 别名）
-- `{hunt}`：`狩猎{targets}中`（无目标时为空）
-- `{players}` / `{maxPlayers}`：当前人数 / 人数上限
-- `{location}`：当前位置最终文本（支持 `[LocationAlias]` 别名）
-- `{stage}`：当前地图原始本地化名称
-- `{weapon}` / `{subWeapon}`：当前主武器 / 副武器（支持 `[WeaponAlias]` 别名）
-- `{hr}`：当前猎人等级（HR）
-- `{lobbyPlayers}`：当前大厅人数
+<details>
+<summary><b>🏷️ 展开查看全部模板占位符与自定义别名分段</b></summary>
 
-### 自定义别名分段
-你可以在 `MHWildsSteamPresence.ini` 中自由定义：
-- `[LocationAlias]`：自定义大集会所、各区域地图、大本营、锻炼区域文案
+#### 可用占位符
+| 占位符 | 含义 |
+| :--- | :--- |
+| `{quest}` | 最终任务显示文本（受 `ReplaceQuestWithTarget` 与 `ShowQuestType` 控制） |
+| `{title}` | 任务原名（已清除富文本标签，支持 `[QuestAlias]`） |
+| `{questType}` | 任务类型简称（主线/自由/调查/实地调查/活动/斗技/挑战/支线，支持 `[QuestTypeAlias]`） |
+| `{targets}` | 目标怪物名，多怪以 `、` 连接（支持 `[MonsterAlias]`） |
+| `{hunt}` | `狩猎{targets}中`（无目标怪物时为空） |
+| `{players}` / `{maxPlayers}` | 当前人数 / 人数上限（通常为 4，斗技大会为 2） |
+| `{location}` | 最终位置文本（支持 `[LocationAlias]`） |
+| `{stage}` | 当前地图原始本地化名称 |
+| `{weapon}` / `{subWeapon}` | 当前主武器 / 副武器（支持 `[WeaponAlias]`） |
+| `{hr}` | 当前猎人等级（HR） |
+| `{lobbyPlayers}` | 当前大厅人数 |
+
+#### 自定义别名分段
+可在 INI 中按需自定义显示文案：
+- `[LocationAlias]`：自定义大集会所、锻炼区域、各大地图及大本营文案（支持中文名或阶段枚举如 `ST503`）
 - `[WeaponAlias]`：自定义 14 种武器简称
 - `[QuestTypeAlias]`：自定义任务类型简称
 - `[MonsterAlias]`：自定义怪物昵称（如 `锁刃龙 = 锁哥`）
 - `[QuestAlias]`：自定义特定任务显示文案
 
+</details>
+
 ---
 
-## 技术架构 / Architecture
+## 🏗️ 技术架构
 
-```text
-MHWilds (RE Engine)
-  │
-  ▼ (REFramework SDK / Lua)
-reframework/autorun/MHWildsSteamPresence.lua
-  │  writes desired.json only on state change
-  ▼
-reframework/plugins/MHWildsSteamPresence.dll  (C++20 REFramework Plugin)
-  │  verifies RTTI vtable slots on steamclient64.dll
-  │  sends CMsgClientGamesPlayed (AppID 2246340) via IClientSharedConnection
-  │  verifies local cache via IClientFriends & auto-repairs overrides
-  ▼
-Steam Client → Steam Friends List
+```mermaid
+flowchart LR
+    Game["Monster Hunter Wilds\n(RE Engine)"]
+    Lua["MHWildsSteamPresence.lua\n(REFramework Autorun)\n状态采集 · INI 热重载 · ImGui UI"]
+    IPC["desired.json / status.json\n(仅状态变化时写入)"]
+    Dll["MHWildsSteamPresence.dll\n(C++20 REFramework Plugin)\nPE/RTTI 虚表校验 · Protobuf · 自动修复"]
+    Steam["steamclient64.dll\nIClientSharedConnection & IClientFriends"]
+    Friends["Steam 好友列表\n实时状态展示"]
+
+    Game --> Lua
+    Lua -->|desired.json| IPC
+    IPC -->|status.json| Lua
+    IPC <--> Dll
+    Dll --> Steam
+    Steam --> Friends
 ```
 
-采用 **Lua 状态采集 + 零 Lua ABI 耦合的原生 C++ 插件** 架构：
-- **极高稳定性**：不直接耦合 REFramework 内部 Lua VM 二进制布局，REFramework 升级或重载脚本时不会崩溃。
-- **热更新友好**：若卡普空后续大型更新（Title Update）调整个别托管字段名，无需重新编译 DLL，仅修改 `.lua` 脚本即可快速适配。
-- **零第三方 C++ 依赖**：纯 C++20 + Win32 API，克隆即可通过 MSVC / CMake 编译。
+**为什么采用「Lua 状态采集 + 零 Lua ABI 耦合的原生 C++ 插件」架构？**
+
+- **升级极稳**：原生插件不直接耦合 REFramework 内部 Lua VM 二进制结构，REFramework 版本升级或点击 `Reset Scripts` 重载脚本时零崩溃风险。
+- **热修极快**：若卡普空后续大型更新（Title Update）调整个别托管字段名，无需重新编译 DLL，仅调整 `.lua` 脚本即可立即适配。
+- **零外部依赖**：C++ 侧纯 C++20 + Win32 API（静态链接 CRT `/MT`），无需额外安装运行库，克隆仓库即可一键编译。
 
 ---
 
-## 从源码编译 / Building from Source
+## 🛠️ 从源码编译
 
 ### 环境要求
 - Windows x64
-- Visual Studio 2022+（含 MSVC x64 C++ 生成工具）或 CMake 3.20+
+- Visual Studio 2022 / 2026（含 MSVC x64 C++ 生成工具）或 CMake 3.20+
 
-### 方式一：一键脚本（推荐）
 ```powershell
+# 方式一：一键脚本（自动编译 DLL + 测试工具并生成 dist/MHWildsSteamPresence.zip）
 .\scripts\build.ps1
-```
-产物位于 `build/MHWildsSteamPresence.dll` 与 `dist/MHWildsSteamPresence.zip`。
 
-### 方式二：CMake
-```powershell
+# 方式二：标准 CMake 构建
 cmake -S . -B build -A x64
 cmake --build build --config Release
 ```
 
-### 运行只读 Steam IPC 自检工具
-在已启动并登录 Steam 客户端的环境下，可运行随附的只读验证工具检测本机 `steamclient64.dll` 接口兼容性（不会修改你的 Steam 状态）：
+### 只读 Steam IPC 本机自检工具
+在已启动并登录 Steam 客户端的环境中，可运行编译生成的只读检测工具校验本机 `steamclient64.dll` 接口兼容性（**仅读取校验，不会修改你的 Steam 状态**）：
+
 ```powershell
 .\build\test_steam_ipc.exe
 ```
 
 ---
 
-## 常见问题 / Troubleshooting
+## ❓ 常见问题
 
-1. **游戏内 REFramework 菜单提示 `Plugin not detected`**：
-   请确认 `MHWildsSteamPresence.dll` 位于 `MonsterHunterWilds\reframework\plugins\`，并检查 `reframework\data\MHWildsSteamPresence\plugin.log`。
-2. **游戏内 ImGui 菜单中文显示为方框或问号**：
-   本脚本会自动尝试加载 `reframework/fonts/` 下的中文字体（`NotoSansCJKsc-Regular.otf` / `msyh.ttc` / `simhei.ttf`）；若未安装中文字体，菜单会自动切换为英文界面，不影响 Steam 好友列表中正常显示中文状态。
-3. **修改了 `MHWildsSteamPresence.ini` 但没生效**：
-   请确认文件保存为 **UTF-8** 编码，并检查游戏内 Debug Inspector 显示的 `INI Path` 是否一致。
+<details>
+<summary><b>游戏内 REFramework 菜单提示 <code>Plugin not detected</code>？</b></summary>
+
+1. 确认 `MHWildsSteamPresence.dll` 已放入 `MonsterHunterWilds\reframework\plugins\` 目录。
+2. 检查游戏目录下 `reframework\data\MHWildsSteamPresence\plugin.log` 中的日志输出。
+3. 确认已安装适配当前荒野版本的最新版 [REFramework](https://github.com/praydog/REFramework)。
+
+</details>
+
+<details>
+<summary><b>游戏内 REFramework 菜单中文显示为方框或英文？</b></summary>
+
+脚本会自动尝试加载 `reframework/fonts/` 下的中文字体（`NotoSansCJKsc-Regular.otf` / `msyh.ttc` / `simhei.ttf`）。若未检测到中文字体，菜单会自动回退为英文界面以避免乱码，**这不会影响 Steam 好友列表中正常显示中文状态**。
+
+</details>
+
+<details>
+<summary><b>修改了 <code>MHWildsSteamPresence.ini</code> 但没有生效？</b></summary>
+
+请确认文件以 **UTF-8** 编码保存，并可在游戏内 REFramework 菜单展开 `Debug Inspector` 核对当前读取的 `INI Path` 与实时预览文本。
+
+</details>
+
+<details>
+<summary><b>使用本 Mod 是否安全？会不会影响联机？</b></summary>
+
+本工具仅只读采集本地游戏内状态，并向本地 Steam 客户端上报展示文案，**不修改任何游戏数值、存档或联机封包**。
+
+</details>
 
 ---
 
-## 免责声明 / Disclaimer
+<div align="center">
 
-本工具仅读取本地内存中的游戏状态并向本地 Steam 客户端上报显示状态，不修改任何游戏玩法数据或联机协议。仅供学习与个人娱乐使用，开源协议为 [MIT License](LICENSE)。
+如果这个项目对你有帮助，欢迎点一个 ⭐ **Star** 支持！  
+本项目基于 [MIT License](LICENSE) 开源，欢迎提交 Issue 与 Pull Request。
+
+</div>
